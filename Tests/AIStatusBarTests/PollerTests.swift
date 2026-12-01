@@ -462,4 +462,37 @@ final class AccountStoreTests: XCTestCase {
         XCTAssertTrue(store2.accounts.contains { $0.kind == .claudeMain && $0.claudeConfigDir == nil })
         XCTAssertTrue(store2.accounts.contains { $0.claudeConfigDir == "/tmp/second-claude-home" })
     }
+
+    func testLegacyAccountJSONWithoutRenewsOnDecodes() throws {
+        let id = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
+        let json = """
+        {"id":"\(id.uuidString)","name":"Grok","kind":"grok","email":"a@b.c","plan":"SuperGrok","codexHome":null,"claudeConfigDir":null}
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(Account.self, from: json)
+
+        XCTAssertEqual(decoded, Account(id: id, name: "Grok", kind: .grok, email: "a@b.c", plan: "SuperGrok"))
+        XCTAssertNil(decoded.renewsOn)
+    }
+
+    func testSetRenewalPersistsThroughFreshStore() throws {
+        let defaults = ephemeralDefaults()
+        let store = AccountStore(defaults: defaults,
+                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false })
+        let id = UUID()
+        store.add(Account(id: id, name: "Grok", kind: .grok, email: nil))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1)))
+
+        store.setRenewal(id: id, date)
+        let restarted = AccountStore(defaults: defaults,
+                                     hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false })
+        XCTAssertEqual(restarted.accounts.first(where: { $0.id == id })?.renewsOn, date)
+
+        store.setRenewal(id: id, nil)
+        let cleared = AccountStore(defaults: defaults,
+                                   hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false })
+        XCTAssertNil(cleared.accounts.first(where: { $0.id == id })?.renewsOn)
+    }
 }

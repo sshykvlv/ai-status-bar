@@ -53,6 +53,33 @@ enum MenuPresentation {
         }
     }
 
+    static func renewalLine(renewsOn: Date?, now: Date,
+                            calendar: Calendar = .current,
+                            locale: Locale = .current) -> String? {
+        guard let renewsOn else { return nil }
+        guard let days = calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: now),
+            to: calendar.startOfDay(for: renewsOn)
+        ).day else { return nil }
+
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        let date = formatter.string(from: renewsOn)
+        if days < 0 { return "Renewal date passed (\(date))" }
+        let when: String
+        switch days {
+        case 0: when = " · today"
+        case 1: when = " · tomorrow"
+        default: when = " · in \(days) days"
+        }
+        return "Renews \(date)\(when)"
+    }
+
     static func accessibilityTitle(account: Account, state: AccountState,
                                    now: Date = .now) -> String {
         let identity = Account.isGenericPlaceholderName(account.name)

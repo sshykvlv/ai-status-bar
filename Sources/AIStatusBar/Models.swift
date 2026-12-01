@@ -41,6 +41,7 @@ struct Account: Codable, Equatable, Identifiable {
     /// Claude Code кладёт креды такого профиля в Keychain-сервис с hash-суффиксом
     /// от этого пути (см. KeychainStore.claudeCodeService). nil = основной ~/.claude.
     var claudeConfigDir: String? = nil
+    var renewsOn: Date? = nil
 
     /// True only for the bare, un-numbered placeholder ("Claude"/"Codex") that a
     /// single account of a kind starts with before it's renamed or has a fetched

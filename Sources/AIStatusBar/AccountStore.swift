@@ -63,6 +63,10 @@ final class AccountStore: @unchecked Sendable {
         if let plan { accounts[i].plan = plan }
         persist()
     }
+    func setRenewal(id: UUID, _ date: Date?) {
+        guard let i = accounts.firstIndex(where: { $0.id == id }) else { return }
+        accounts[i].renewsOn = date; persist()
+    }
     func migrateToOwned(id: UUID, kind: AccountKind, email: String?, plan: String? = nil) {
         guard kind.isOwned,
               let i = accounts.firstIndex(where: { $0.id == id }) else { return }

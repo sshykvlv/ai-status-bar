@@ -180,6 +180,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let rename = NSMenuItem(title: "Rename…", action: #selector(renameAccount(_:)), keyEquivalent: "")
         rename.target = self; rename.representedObject = account.id
         sub.addItem(rename)
+        let renewal = NSMenuItem(title: "Set Renewal Date…", action: #selector(setRenewalDate(_:)), keyEquivalent: "")
+        renewal.target = self; renewal.representedObject = account.id
+        sub.addItem(renewal)
         if AccountActionPolicy.provider(for: account.kind) != nil {
             let relogin = NSMenuItem(title: "Sign in again…", action: #selector(reloginAccount(_:)), keyEquivalent: "")
             relogin.target = self; relogin.representedObject = account.id
@@ -207,6 +210,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .grok: service = "Grok"
         }
         sub.addItem(infoItem(account.plan.map { "\(service) · \($0)" } ?? service, color: .secondaryLabelColor))
+        let now = Date()
+        if let line = MenuPresentation.renewalLine(renewsOn: account.renewsOn, now: now) {
+            let calendar = Calendar.current
+            let passed = account.renewsOn.map {
+                calendar.startOfDay(for: $0) < calendar.startOfDay(for: now)
+            } ?? false
+            sub.addItem(infoItem(line, color: passed ? .systemOrange : .secondaryLabelColor))
+        }
         sub.addItem(.separator())
 
         switch poller.state(for: account.id) {
@@ -386,6 +397,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if alert.runModal() == .alertFirstButtonReturn, !field.stringValue.isEmpty {
             store.rename(id: id, to: field.stringValue)
             render()
+        }
+    }
+    @objc private func setRenewalDate(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID,
+              let account = store.accounts.first(where: { $0.id == id }) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Set Renewal Date"
+        alert.informativeText = "When does this subscription renew? Providers don't report it, so the date is kept only on this Mac."
+        let picker = NSDatePicker(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        picker.datePickerStyle = .textFieldAndStepper
+        picker.datePickerElements = .yearMonthDay
+        let now = Date()
+        picker.dateValue = account.renewsOn
+            ?? Calendar.current.date(byAdding: .day, value: 30, to: now)
+            ?? now
+        alert.accessoryView = picker
+        alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Cancel")
+        if account.renewsOn != nil { alert.addButton(withTitle: "Clear") }
+        NSApp.activate(ignoringOtherApps: true)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            store.setRenewal(id: id, Calendar.current.startOfDay(for: picker.dateValue))
+            render()
+        case .alertThirdButtonReturn:
+            store.setRenewal(id: id, nil)
+            render()
+        default:
+            break
         }
     }
     @objc private func reloginAccount(_ sender: NSMenuItem) {
