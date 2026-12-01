@@ -142,6 +142,14 @@ final class MenuPresentationTests: XCTestCase {
                        ["Session expired", "Run grok in Terminal to refresh"])
     }
 
+    func testGoogleAuthFailureOnlyRefersToAntigravity() {
+        let badge = MenuPresentation.authFailureBadge(for: .google)
+
+        XCTAssertEqual(badge, "reopen Antigravity")
+        XCTAssertEqual(MenuPresentation.statusLines(for: .failed(badge: badge)),
+                       ["Antigravity session unavailable", "Reopen Antigravity and sign in there"])
+    }
+
     func testRenewalLineIsNilWhenUnset() {
         XCTAssertNil(MenuPresentation.renewalLine(renewsOn: nil, now: Date(timeIntervalSince1970: 0),
                                                   calendar: utcCalendar(), locale: posixLocale))

@@ -29,6 +29,7 @@ final class IdentityTests: XCTestCase {
         XCTAssertTrue(Account.isGenericPlaceholderName("Claude"))
         XCTAssertTrue(Account.isGenericPlaceholderName("Codex"))
         XCTAssertTrue(Account.isGenericPlaceholderName("Grok"))
+        XCTAssertTrue(Account.isGenericPlaceholderName("Google"))
     }
 
     /// A third profile must not be assigned the same auto-name as an existing

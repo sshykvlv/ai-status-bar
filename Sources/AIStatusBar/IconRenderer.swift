@@ -11,6 +11,7 @@ enum IconRenderer {
         states.map { state in
             switch state {
             case .ok(let u, _), .stale(let u, _, _):
+                if u.statusMessage != nil { return BarLevel(used: nil) }
                 let used = min(max(u.worstUtilization / 100, 0), 1)
                 return BarLevel(used: used)
             case .failed, .pending:
