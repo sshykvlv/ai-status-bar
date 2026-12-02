@@ -131,7 +131,8 @@ final class Poller {
             backoffLevel[account.id] = nil
             authFailureLevel[account.id] = nil
             authNextAllowed[account.id] = nil
-            let usage = withBurnRateForecast(account: account, usage: fetched.usage)
+            let usage = withBurnRateForecast(account: account, usage: fetched.usage,
+                                             sampledAt: fetched.fetchedAt ?? currentTime, now: currentTime)
             states[account.id] = .ok(usage, fetchedAt: fetched.fetchedAt ?? now())
             // Движок всегда обрабатывает опрос (чтобы состояние прогревалось даже пока
             // алерты выключены) — гейт "включено ли" живёт в AppDelegate, не здесь.
@@ -229,12 +230,15 @@ final class Poller {
     /// Прогоняет свежие utilization-сэмплы через BurnRateEstimator и, если прогноз
     /// исчерпания наступает раньше resetsAt окна, заполняет им projectedExhaustion.
     /// Без resetsAt прогноз не показываем — не с чем сравнить, "врезаться" не во что.
-    private func withBurnRateForecast(account: Account, usage: Usage) -> Usage {
-        let now = Date()
+    /// Сэмпл датируется временем самих данных (`sampledAt`), а не моментом опроса:
+    /// Google отдаёт снимки Antigravity CLI и кэш, которые могут быть старше опроса,
+    /// и повтор того же снимка с «сейчас» рисовал фантомный темп расхода.
+    private func withBurnRateForecast(account: Account, usage: Usage,
+                                      sampledAt: Date, now: Date) -> Usage {
         func forecast(_ window: UsageWindow?, keySuffix: String) -> UsageWindow? {
             guard let window else { return nil }
             let key = "\(account.id):\(keySuffix)"
-            burnRateEstimator.record(key: key, utilization: window.utilization, at: now)
+            burnRateEstimator.record(key: key, utilization: window.utilization, at: sampledAt)
             guard let resetsAt = window.resetsAt,
                   let projected = burnRateEstimator.projectedExhaustion(key: key, now: now),
                   projected < resetsAt else {
@@ -247,9 +251,16 @@ final class Poller {
             ScopedLimit(label: limit.label,
                         window: forecast(limit.window, keySuffix: "scoped:\(limit.label)") ?? limit.window)
         }
+        // Группы квот Google — тот же прогноз по каждому окну группы: подменю показывает
+        // их построчно, и сводное «худшее» окно не говорит, какая группа кончится первой.
+        let details = usage.details?.map { detail in
+            UsageDetail(name: detail.name,
+                        fiveHour: forecast(detail.fiveHour, keySuffix: "detail:\(detail.name):5h"),
+                        sevenDay: forecast(detail.sevenDay, keySuffix: "detail:\(detail.name):7d"))
+        }
         return Usage(fiveHour: forecast(usage.fiveHour, keySuffix: "5h"),
                      sevenDay: forecast(usage.sevenDay, keySuffix: "7d"),
-                     details: usage.details, statusMessage: usage.statusMessage,
+                     details: details, statusMessage: usage.statusMessage,
                      sourceDescription: usage.sourceDescription,
                      scoped: scoped)
     }

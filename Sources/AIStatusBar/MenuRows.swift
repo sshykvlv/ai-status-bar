@@ -95,6 +95,12 @@ struct AccountRowView: View {
                 Label(MenuPresentation.statusLines(for: .failed(badge: badge)).first ?? badge,
                       systemImage: "exclamationmark.triangle")
                     .font(.system(size: 11)).foregroundStyle(.orange)
+                    // Длинный бейдж («Antigravity session unavailable») не должен
+                    // переносить строку фиксированной высоты 25pt.
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    // Причина ошибки важнее длинного email слева — режется имя.
+                    .layoutPriority(1)
             case .ok(let usage, _), .stale(let usage, _, _):
                 if let message = usage.statusMessage {
                     Text(message).font(.system(size: 10.5)).foregroundStyle(
@@ -143,14 +149,16 @@ struct AccountRowView: View {
     @ViewBuilder
     private func windows(usage: Usage?) -> some View {
         HStack(spacing: 6) {
-            WindowChip(title: "5-hour window", short: "5H", window: usage?.fiveHour, hovered: hovered)
-            WindowChip(title: "Weekly window", short: "7D", window: usage?.sevenDay, hovered: hovered)
-            // Лимит модели — третьим чипом и только у аккаунта, которому провайдер
-            // его отдал: «FABLE · 57%». Метка — имя модели капсом, как «5H»/«7D».
+            // Лимит модели — только у аккаунта, которому провайдер его отдал:
+            // «FABLE · 57%», метка — имя модели капсом, как «5H»/«7D». Стоит ПЕРЕД
+            // окнами: 5H и 7D прижаты к правому краю во всех строках и остаются
+            // одним столбцом (третьим чипом он сдвигал их влево у своей строки).
             ForEach(Array((usage?.scoped ?? []).prefix(maxScopedChips)), id: \.label) { limit in
                 WindowChip(title: MenuPresentation.scopedTitle(limit), short: limit.label.uppercased(),
                            window: limit.window, hovered: hovered)
             }
+            WindowChip(title: "5-hour window", short: "5H", window: usage?.fiveHour, hovered: hovered)
+            WindowChip(title: "Weekly window", short: "7D", window: usage?.sevenDay, hovered: hovered)
         }
         // Кластер окон не сжимается — при длинной identity усекается она, не цифры.
         .layoutPriority(1)
@@ -201,12 +209,21 @@ private struct WindowChip: View {
         return Color(nsColor: .quaternaryLabelColor)
     }
 
-    private var exhausted: Bool { (window?.utilization ?? 0) > 99 }
+    // Правила «что дописать к проценту» — статикой: по ним же MenuRowFactory
+    // меряет ширину чипа, и расхождение дало бы обрезанный чип.
+    static func isExhausted(_ window: UsageWindow?) -> Bool { (window?.utilization ?? 0) > 99 }
 
-    private var forecast: Bool {
+    static func showsForecast(_ window: UsageWindow?) -> Bool {
         guard let window else { return false }
         return window.utilization <= 99 && window.projectedExhaustion != nil
     }
+
+    static func resetSuffix(_ window: UsageWindow?) -> String {
+        guard isExhausted(window), let time = ResetClock.label(window?.resetsAt) else { return "" }
+        return " · \(time)"
+    }
+
+    private var forecast: Bool { Self.showsForecast(window) }
 
     /// ≥70 / ≥90 — залитая плашка с белым текстом (фидбэк 16.11: цветная цифра
     /// на сером чипе читалась плохо, заливка видна издалека).
@@ -231,10 +248,7 @@ private struct WindowChip: View {
         return Color(nsColor: .secondaryLabelColor)
     }
 
-    private var resetSuffix: String {
-        guard exhausted, let time = ResetClock.label(window?.resetsAt) else { return "" }
-        return " · \(time)"
-    }
+    private var resetSuffix: String { Self.resetSuffix(window) }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -280,22 +294,53 @@ enum MenuRowFactory {
     // 316 (было 260): метки «5H · »/«7D · » в чипах (16.11) добавили ~56pt —
     // без запаса identity аккаунта («sasha@example.com») усекалась.
     static let rowWidth: CGFloat = 316
-    /// Каждый чип лимита модели («FABLE · 57%») добавляет ~80pt. Шире становится
-    /// только строка такого аккаунта; остальные NSMenu растянет под неё сам.
-    static let scopedChipWidth: CGFloat = 80
+    /// Ширина, которую чип лимита модели добавляет строке, — по его настоящему
+    /// тексту, а не константой: «FABLE · 57%» ~80pt, исчерпанный «FABLE · 100% · Tu
+    /// 09:00» — заметно шире, и фиксированные 80pt его обрезали. Шрифты и
+    /// отступы — те же, что в WindowChip.body. Шире становится только строка
+    /// такого аккаунта; остальные NSMenu растянет под неё сам.
+    static func scopedChipWidth(_ limit: ScopedLimit) -> CGFloat {
+        let digits = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        let text = NSMutableAttributedString(string: limit.label.uppercased() + " · ",
+                                             attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)])
+        text.append(NSAttributedString(
+            string: "\(displayPercent(limit.window.utilization))%",
+            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)]))
+        text.append(NSAttributedString(string: WindowChip.resetSuffix(limit.window),
+                                       attributes: [.font: digits]))
+        // 14 — горизонтальные отступы чипа, 6 — промежуток в ряду чипов,
+        // 2 — запас на расхождение метрик AppKit и SwiftUI.
+        var width = text.size().width.rounded(.up) + 14 + 6 + 2
+        if WindowChip.showsForecast(limit.window) { width += 9 + 4 }   // молния + её отступ
+        return width
+    }
+
     static func rowWidth(for state: AccountState, maxScopedChips: Int = .max) -> CGFloat {
         switch state {
         case .ok(let usage, _), .stale(let usage, _, _):
-            return rowWidth + CGFloat(min(usage.scoped.count, max(0, maxScopedChips))) * scopedChipWidth
+            return rowWidth + usage.scoped.prefix(max(0, maxScopedChips)).map(scopedChipWidth).reduce(0, +)
         case .pending, .failed:
             return rowWidth
         }
     }
-    /// Сколько чипов лимита модели влезает в строку шириной `width`. Нужен при
-    /// обновлении открытого меню: строка, построенная без чипа (.pending на
-    /// старте), не должна получить содержимое шире себя.
-    static func scopedChipsFitting(width: CGFloat) -> Int {
-        max(0, Int(((width - rowWidth) / scopedChipWidth + 0.01).rounded(.down)))
+    /// Сколько чипов лимита модели из `state` влезает в строку шириной `width`.
+    /// Нужен при обновлении открытого меню: строка, построенная без чипа
+    /// (.pending на старте) или с более узким чипом, не должна получить
+    /// содержимое шире себя.
+    static func scopedChipsFitting(width: CGFloat, state: AccountState) -> Int {
+        let usage: Usage
+        switch state {
+        case .ok(let current, _), .stale(let current, _, _): usage = current
+        case .pending, .failed: return 0
+        }
+        var used = rowWidth
+        var count = 0
+        for limit in usage.scoped {
+            used += scopedChipWidth(limit)
+            guard used <= width + 0.5 else { break }
+            count += 1
+        }
+        return count
     }
     // Одна текстовая строка 12.5pt + по ~5pt воздуха сверху/снизу (V2-B,
     // выбор владельца 12.07 — ниже и плотнее двухстрочного варианта).

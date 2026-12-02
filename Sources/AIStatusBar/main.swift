@@ -240,20 +240,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func addUsageDetails(_ sub: NSMenu, usage: Usage) {
-        guard usage.statusMessage == nil else { return }
-        if let details = usage.details, !details.isEmpty {
-            for detail in details {
-                let five = detail.fiveHour.map { "\(displayPercent($0.utilization))%" } ?? "—"
-                let seven = detail.sevenDay.map { "\(displayPercent($0.utilization))%" } ?? "—"
-                sub.addItem(infoItem("\(detail.name) 5H · \(five) · 7D · \(seven)",
-                                     color: .labelColor, semiboldPrefix: detail.name))
-            }
-            return
-        }
-        addWindowDetails(sub, title: "5-hour window", window: usage.fiveHour)
-        addWindowDetails(sub, title: "Weekly window", window: usage.sevenDay)
-        for limit in usage.scoped {
-            addWindowDetails(sub, title: MenuPresentation.scopedTitle(limit), window: limit.window)
+        for entry in MenuPresentation.submenuWindows(usage: usage) {
+            addWindowDetails(sub, title: entry.title, window: entry.window)
         }
     }
 
@@ -332,7 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                            // не хватило места, появится после пересборки
                                            // в menuDidClose.
                                            maxScopedChips: MenuRowFactory.scopedChipsFitting(
-                                               width: host.frame.width))
+                                               width: host.frame.width, state: poller.state(for: id)))
             item.title = accessibilityTitle
         }
     }

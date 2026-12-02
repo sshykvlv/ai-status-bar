@@ -26,7 +26,7 @@ If an older Claude or Codex CLI-backed row expires, open its submenu and choose 
 
 Grok is detected from your Grok CLI login and shows the percentage used from its weekly pool plus the reset time. Free accounts do not report a pool percentage, so they honestly show `—`; if the token expires, run `grok` in Terminal to refresh it.
 
-Google shows the worst used percentage across the **Gemini Models** and **Claude and GPT models** five-hour and weekly quota groups reported by Antigravity. It first reads Antigravity.app's already-running local language server. As a second source, Antigravity CLI's official status-line hook can write a local snapshot: set `statusLine.command` in `~/.gemini/antigravity-cli/settings.json`; AI Status Bar only reads the resulting `~/Library/Application Support/AIStatusBar/antigravity-quota.json` file. It never contacts Google, starts Antigravity or `agy`, performs Google OAuth, or reads Google/Gemini tokens.
+Google shows the worst used percentage across the **Gemini Models** and **Claude and GPT models** five-hour and weekly quota groups reported by Antigravity; its submenu lists each group's five-hour and weekly windows separately, with reset times and forecasts. It first reads Antigravity.app's already-running local language server. As a second source, Antigravity CLI's official status-line hook can write a local snapshot: set `statusLine.command` in `~/.gemini/antigravity-cli/settings.json`; AI Status Bar only reads the resulting `~/Library/Application Support/AIStatusBar/antigravity-quota.json` file. It never contacts Google, starts Antigravity or `agy`, performs Google OAuth, or reads Google/Gemini tokens.
 
 The icon is a mini equalizer: one continuous bar per account. Its height shows the exact percentage used; its color shifts gradually from green through yellow and orange to red as usage rises. Exact percentages remain in the tooltip.
 
@@ -36,7 +36,7 @@ Open an account submenu to see reset times, forecasts, connection status, and wh
 
 **Set Renewal Date…** in an account submenu stores the subscription renewal date you enter (providers don't expose it); the submenu shows "Renews <date> · in N days", or warns once the date has passed.
 
-Each chip is labelled with its window — `5H · 42%`, `7D · 87%`. When Claude reports a separate weekly limit for one model, it gets a third chip named after the model — `FABLE · 57%` — so you can see it running out before the shared weekly window does. At 70% and above it turns into a soft orange plate, at 90% into a red one; text on both stays readable in light and dark mode.
+Each chip is labelled with its window — `5H · 42%`, `7D · 87%`. When Claude reports a separate weekly limit for one model, it gets an extra chip named after the model, placed before the window chips so `5H` and `7D` stay in one column — `FABLE · 57%` — so you can see it running out before the shared weekly window does. At 70% and above it turns into a soft orange plate, at 90% into a red one; text on both stays readable in light and dark mode.
 
 ### Mac stats
 
