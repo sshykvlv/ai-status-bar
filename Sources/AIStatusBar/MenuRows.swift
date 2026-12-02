@@ -21,6 +21,7 @@ struct AccountRowView: View {
         case .claudeMain, .claudeOAuth: return "Claude"
         case .codex, .codexOAuth: return "Codex"
         case .grok: return "Grok"
+        case .google: return "Google"
         }
     }
 
@@ -29,6 +30,7 @@ struct AccountRowView: View {
         case .claudeMain, .claudeOAuth: return "Claude Code"
         case .codex, .codexOAuth: return "Codex"
         case .grok: return "Grok"
+        case .google: return "Google Antigravity"
         }
     }
 
@@ -90,7 +92,13 @@ struct AccountRowView: View {
                       systemImage: "exclamationmark.triangle")
                     .font(.system(size: 11)).foregroundStyle(.orange)
             case .ok(let usage, _), .stale(let usage, _, _):
-                windows(usage: usage)
+                if let message = usage.statusMessage {
+                    Text(message).font(.system(size: 10.5)).foregroundStyle(
+                        hovered ? Color.white.opacity(0.85) : Color(nsColor: .secondaryLabelColor))
+                        .lineLimit(1)
+                } else {
+                    windows(usage: usage)
+                }
             }
             // Системную стрелку сабменю view-item не рисует — повторяем её своей:
             // labelColor и 11pt semibold совпадают по контрасту и весу с Settings.

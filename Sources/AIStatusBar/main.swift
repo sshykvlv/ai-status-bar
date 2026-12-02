@@ -180,7 +180,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let rename = NSMenuItem(title: "Rename…", action: #selector(renameAccount(_:)), keyEquivalent: "")
         rename.target = self; rename.representedObject = account.id
         sub.addItem(rename)
-        if AccountActionPolicy.provider(for: account.kind) != nil {
+        let renewal = NSMenuItem(title: "Set Renewal Date…", action: #selector(setRenewalDate(_:)), keyEquivalent: "")
+        renewal.target = self; renewal.representedObject = account.id
+        sub.addItem(renewal)
+        if AccountActionPolicy.provider(for: account.kind)?.canReconnect == true {
             let relogin = NSMenuItem(title: "Sign in again…", action: #selector(reloginAccount(_:)), keyEquivalent: "")
             relogin.target = self; relogin.representedObject = account.id
             sub.addItem(relogin)
@@ -205,8 +208,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .claudeMain, .claudeOAuth: service = "Claude Code"
         case .codex, .codexOAuth: service = "Codex"
         case .grok: service = "Grok"
+        case .google: service = "Google Antigravity"
         }
         sub.addItem(infoItem(account.plan.map { "\(service) · \($0)" } ?? service, color: .secondaryLabelColor))
+        let now = Date()
+        if let line = MenuPresentation.renewalLine(renewsOn: account.renewsOn, now: now) {
+            let calendar = Calendar.current
+            let passed = account.renewsOn.map {
+                calendar.startOfDay(for: $0) < calendar.startOfDay(for: now)
+            } ?? false
+            sub.addItem(infoItem(line, color: passed ? .systemOrange : .secondaryLabelColor))
+        }
         sub.addItem(.separator())
 
         switch poller.state(for: account.id) {
@@ -217,16 +229,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             addStatusLines(sub, state: .failed(badge: badge))
             sub.addItem(.separator())
         case .ok(let usage, let fetchedAt):
-            addWindowDetails(sub, title: "5-hour window", window: usage.fiveHour)
-            addWindowDetails(sub, title: "Weekly window", window: usage.sevenDay)
+            addUsageDetails(sub, usage: usage)
             addStatusLines(sub, state: .ok(usage, fetchedAt: fetchedAt))
             sub.addItem(.separator())
         case .stale(let usage, let fetchedAt, let badge):
-            addWindowDetails(sub, title: "5-hour window", window: usage.fiveHour)
-            addWindowDetails(sub, title: "Weekly window", window: usage.sevenDay)
+            addUsageDetails(sub, usage: usage)
             addStatusLines(sub, state: .stale(usage, fetchedAt: fetchedAt, badge: badge))
             sub.addItem(.separator())
         }
+    }
+
+    private func addUsageDetails(_ sub: NSMenu, usage: Usage) {
+        guard usage.statusMessage == nil else { return }
+        if let details = usage.details, !details.isEmpty {
+            for detail in details {
+                let five = detail.fiveHour.map { "\(Int($0.utilization))%" } ?? "—"
+                let seven = detail.sevenDay.map { "\(Int($0.utilization))%" } ?? "—"
+                sub.addItem(infoItem("\(detail.name) 5H · \(five) · 7D · \(seven)",
+                                     color: .labelColor, semiboldPrefix: detail.name))
+            }
+            return
+        }
+        addWindowDetails(sub, title: "5-hour window", window: usage.fiveHour)
+        addWindowDetails(sub, title: "Weekly window", window: usage.sevenDay)
     }
 
     private func addStatusLines(_ sub: NSMenu, state: AccountState) {
@@ -314,7 +339,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let parts = store.accounts.compactMap { account -> String? in
             let pct: Int
             switch poller.state(for: account.id) {
-            case .ok(let usage, _), .stale(let usage, _, _): pct = Int(usage.worstUtilization)
+            case .ok(let usage, _), .stale(let usage, _, _):
+                guard usage.statusMessage == nil else { return nil }
+                pct = Int(usage.worstUtilization)
             case .failed, .pending: return nil   // skip accounts with no data
             }
             let label = (Account.isGenericPlaceholderName(account.name) ? account.email : nil) ?? account.name
@@ -327,18 +354,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func addAccount() {
         let alert = NSAlert()
         alert.messageText = "Add Account"
-        alert.informativeText = "Choose a service. Sign-in opens in your browser.\n\nAI Status Bar stores this session separately. Your Claude Code and Codex CLI accounts stay unchanged."
-        alert.addButton(withTitle: AccountProvider.claude.label)
-        alert.addButton(withTitle: AccountProvider.codex.label)
+        alert.informativeText = "Choose a provider. AI Status Bar keeps existing CLI and app sessions unchanged."
+        let chooser = AccountProviderChooserView(providers: AccountProvider.all)
+        alert.accessoryView = chooser
+        alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            OAuthFlow.shared.start(store: store) { [weak self] in self?.render() }
-        case .alertSecondButtonReturn:
-            CodexOAuthFlow.shared.start(store: store) { [weak self] in self?.render() }
-        default:
-            return
+        guard alert.runModal() == .alertFirstButtonReturn,
+              let provider = chooser.selectedProvider else { return }
+        let result = provider.add(to: store) { [weak self] in self?.render() }
+        if result == .alreadyExists {
+            let duplicate = NSAlert()
+            duplicate.messageText = "\(provider.label) is already added"
+            duplicate.informativeText = "AI Status Bar keeps one local \(provider.label) quota row."
+            duplicate.addButton(withTitle: "OK")
+            duplicate.runModal()
         }
     }
     @objc private func toggleLogin() {
@@ -388,20 +418,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             render()
         }
     }
+    @objc private func setRenewalDate(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID,
+              let account = store.accounts.first(where: { $0.id == id }) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Set Renewal Date"
+        alert.informativeText = "When does this subscription renew? Providers don't report it, so the date is kept only on this Mac."
+        let picker = NSDatePicker(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        picker.datePickerStyle = .textFieldAndStepper
+        picker.datePickerElements = .yearMonthDay
+        let now = Date()
+        picker.dateValue = account.renewsOn
+            ?? Calendar.current.date(byAdding: .day, value: 30, to: now)
+            ?? now
+        alert.accessoryView = picker
+        alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Cancel")
+        if account.renewsOn != nil { alert.addButton(withTitle: "Clear") }
+        NSApp.activate(ignoringOtherApps: true)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            store.setRenewal(id: id, Calendar.current.startOfDay(for: picker.dateValue))
+            render()
+        case .alertThirdButtonReturn:
+            store.setRenewal(id: id, nil)
+            render()
+        default:
+            break
+        }
+    }
     @objc private func reloginAccount(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? UUID,
               let account = store.accounts.first(where: { $0.id == id }) else { return }
         let onDone: () -> Void = { [weak self] in
             self?.render()
         }
-        switch AccountActionPolicy.provider(for: account.kind) {
-        case .claude?:
-            OAuthFlow.shared.start(store: store, reloginID: id, onDone: onDone)
-        case .codex?:
-            CodexOAuthFlow.shared.start(store: store, reloginID: id, onDone: onDone)
-        case nil:
-            return
-        }
+        guard let provider = AccountActionPolicy.provider(for: account.kind),
+              provider.canReconnect else { return }
+        provider.reconnect(store: store, accountID: id, onDone: onDone)
     }
     @objc private func removeAccount(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? UUID,
@@ -416,6 +469,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         store.remove(id: id)
         render()
+    }
+}
+
+@MainActor
+private final class AccountProviderChooserView: NSView {
+    private let providers: [AccountProvider]
+    private let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let descriptionField = NSTextField(wrappingLabelWithString: "")
+
+    var selectedProvider: AccountProvider? {
+        guard providers.indices.contains(popup.indexOfSelectedItem) else { return nil }
+        return providers[popup.indexOfSelectedItem]
+    }
+
+    init(providers: [AccountProvider]) {
+        self.providers = providers
+        super.init(frame: NSRect(x: 0, y: 0, width: 340, height: 72))
+        popup.frame = NSRect(x: 0, y: 46, width: 340, height: 26)
+        popup.addItems(withTitles: providers.map(\.label))
+        popup.target = self
+        popup.action = #selector(selectionChanged)
+        descriptionField.frame = NSRect(x: 2, y: 0, width: 336, height: 40)
+        descriptionField.textColor = .secondaryLabelColor
+        addSubview(popup)
+        addSubview(descriptionField)
+        selectionChanged()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func selectionChanged() {
+        descriptionField.stringValue = selectedProvider?.sourceDescription ?? ""
     }
 }
 

@@ -15,9 +15,12 @@ enum MenuPresentation {
     ]
     static let authFailureBadge = "sign in again"
     static let grokAuthFailureBadge = "run grok"
+    static let googleAuthFailureBadge = "reopen Antigravity"
 
     static func authFailureBadge(for kind: AccountKind) -> String {
-        kind == .grok ? grokAuthFailureBadge : authFailureBadge
+        if kind == .grok { return grokAuthFailureBadge }
+        if kind == .google { return googleAuthFailureBadge }
+        return authFailureBadge
     }
 
     static func windowTooltip(title: String, window: UsageWindow?) -> String {
@@ -29,11 +32,15 @@ enum MenuPresentation {
         switch state {
         case .pending:
             return ["Loading…"]
-        case .ok(_, let fetchedAt):
-            return [freshness(fetchedAt: fetchedAt, now: now)]
+        case .ok(let usage, let fetchedAt):
+            return [usage.statusMessage, sourceFreshness(usage: usage, fetchedAt: fetchedAt, now: now)]
+                .compactMap { $0 }
         case .failed(let badge):
             if badge == grokAuthFailureBadge {
                 return ["Session expired", "Run grok in Terminal to refresh"]
+            }
+            if badge == googleAuthFailureBadge {
+                return ["Antigravity session unavailable", "Reopen Antigravity and sign in there"]
             }
             if badge == authFailureBadge { return ["Session expired", "No saved usage data"] }
             if badge == "offline" { return ["Offline", "No recent usage data"] }
@@ -43,6 +50,9 @@ enum MenuPresentation {
             if badge == grokAuthFailureBadge {
                 return ["Session expired", "Run grok in Terminal to refresh"]
             }
+            if badge == googleAuthFailureBadge {
+                return ["Antigravity session unavailable", "Reopen Antigravity and sign in there"]
+            }
             if badge == authFailureBadge {
                 return ["Session expired", freshness(fetchedAt: fetchedAt, now: now)]
             }
@@ -51,6 +61,33 @@ enum MenuPresentation {
                 : badge
             return [title, freshness(fetchedAt: fetchedAt, now: now)]
         }
+    }
+
+    static func renewalLine(renewsOn: Date?, now: Date,
+                            calendar: Calendar = .current,
+                            locale: Locale = .current) -> String? {
+        guard let renewsOn else { return nil }
+        guard let days = calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: now),
+            to: calendar.startOfDay(for: renewsOn)
+        ).day else { return nil }
+
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        let date = formatter.string(from: renewsOn)
+        if days < 0 { return "Renewal date passed (\(date))" }
+        let when: String
+        switch days {
+        case 0: when = " · today"
+        case 1: when = " · tomorrow"
+        default: when = " · in \(days) days"
+        }
+        return "Renews \(date)\(when)"
     }
 
     static func accessibilityTitle(account: Account, state: AccountState,
@@ -63,12 +100,16 @@ enum MenuPresentation {
         case .claudeMain, .claudeOAuth: provider = "Claude"
         case .codex, .codexOAuth: provider = "Codex"
         case .grok: provider = "Grok"
+        case .google: provider = "Google"
         }
         var parts = [identity, provider]
         switch state {
         case .ok(let usage, let fetchedAt):
-            parts.append("5-hour \(windowPercent(usage.fiveHour))")
-            parts.append("week \(windowPercent(usage.sevenDay))")
+            if let message = usage.statusMessage { parts.append(message.lowercased()) }
+            else {
+                parts.append("5-hour \(windowPercent(usage.fiveHour))")
+                parts.append("week \(windowPercent(usage.sevenDay))")
+            }
             parts.append(freshness(fetchedAt: fetchedAt, now: now).lowercased())
         case .stale(let usage, let fetchedAt, let badge):
             parts.append("5-hour \(windowPercent(usage.fiveHour))")
@@ -90,6 +131,7 @@ enum MenuPresentation {
 
     private static func accessibilityStatus(for badge: String) -> String {
         if badge == authFailureBadge || badge == grokAuthFailureBadge { return "session expired" }
+        if badge == googleAuthFailureBadge { return "Antigravity session unavailable" }
         if badge == "rate-limited" { return "temporarily rate-limited" }
         return badge
     }
@@ -102,5 +144,12 @@ enum MenuPresentation {
         let hours = minutes / 60
         if hours < 24 { return "Last updated \(hours) hr ago" }
         return "Last updated \(hours / 24) d ago"
+    }
+
+    private static func sourceFreshness(usage: Usage, fetchedAt: Date, now: Date) -> String {
+        let value = freshness(fetchedAt: fetchedAt, now: now)
+        guard let source = usage.sourceDescription else { return value }
+        let relative = value.replacingOccurrences(of: "Last updated ", with: "updated ")
+        return "\(source) · \(relative)"
     }
 }

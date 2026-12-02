@@ -28,7 +28,7 @@ final class PollerTests: XCTestCase {
     @MainActor
     func testUnauthorizedAccountBacksOffAcrossForcedPolls() async {
         let store = AccountStore(defaults: UserDefaults(suiteName: "aistatusbar.test.\(UUID().uuidString)")!,
-                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false })
+                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         let id = UUID()
         store.add(Account(id: id, name: "Test Claude", kind: .claudeMain, email: nil,
                           claudeConfigDir: "/tmp/aistatusbar-test-nonexistent-\(UUID().uuidString)"))
@@ -54,7 +54,7 @@ final class PollerTests: XCTestCase {
     @MainActor
     func testConcurrentForcedPollsFetchEachAccountOnlyOnce() async {
         let store = AccountStore(defaults: UserDefaults(suiteName: "aistatusbar.test.\(UUID().uuidString)")!,
-                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false })
+                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         store.add(Account(id: UUID(), name: "Test", kind: .claudeMain, email: nil,
                           claudeConfigDir: "/unused-because-fetch-is-injected"))
         let fetcher = SuspendedUsageFetcher()
@@ -188,7 +188,7 @@ final class PollerTests: XCTestCase {
     @MainActor
     private func makeStore() -> AccountStore {
         AccountStore(defaults: UserDefaults(suiteName: "aistatusbar.test.\(UUID().uuidString)")!,
-                     hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false })
+                     hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
     }
 }
 
@@ -276,26 +276,26 @@ final class AccountStoreTests: XCTestCase {
 
     func testDiscoversNoBuiltinsWhenAbsent() {
         let store = AccountStore(defaults: ephemeralDefaults(),
-                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false })
+                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         XCTAssertTrue(store.accounts.isEmpty)
     }
 
     func testDiscoversClaudeMainAndCodex() {
         let store = AccountStore(defaults: ephemeralDefaults(),
-                                 hasClaudeMain: { true }, hasCodex: { true }, hasGrok: { false })
+                                 hasClaudeMain: { true }, hasCodex: { true }, hasGrok: { false }, hasGoogle: { false })
         XCTAssertEqual(store.accounts.first?.kind, .claudeMain)
         XCTAssertEqual(store.accounts.last?.kind, .codex)
     }
 
     func testDiscoversGrokAfterCodex() {
         let store = AccountStore(defaults: ephemeralDefaults(),
-                                 hasClaudeMain: { true }, hasCodex: { true }, hasGrok: { true })
+                                 hasClaudeMain: { true }, hasCodex: { true }, hasGrok: { true }, hasGoogle: { false })
         XCTAssertEqual(store.accounts.map(\.kind), [.claudeMain, .codex, .grok])
     }
 
     func testGrokStaysLastWhenOtherAccountsAreAdded() {
         let store = AccountStore(defaults: ephemeralDefaults(),
-                                 hasClaudeMain: { false }, hasCodex: { true }, hasGrok: { true })
+                                 hasClaudeMain: { false }, hasCodex: { true }, hasGrok: { true }, hasGoogle: { false })
         store.add(Account(id: UUID(), name: "Claude 2", kind: .claudeOAuth, email: nil))
         XCTAssertEqual(store.accounts.map(\.kind), [.claudeOAuth, .codex, .grok])
     }
@@ -303,19 +303,19 @@ final class AccountStoreTests: XCTestCase {
     func testRemovingBuiltinGrokDismissesItPermanently() throws {
         let defaults = ephemeralDefaults()
         let store = AccountStore(defaults: defaults,
-                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { true })
+                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { true }, hasGoogle: { false })
         let id = try XCTUnwrap(store.accounts.first(where: { $0.kind == .grok })?.id)
         store.remove(id: id)
 
         let restarted = AccountStore(defaults: defaults,
-                                     hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { true })
+                                     hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { true }, hasGoogle: { false })
         XCTAssertTrue(store.dismissedBuiltins.contains(AccountKind.grok.rawValue))
         XCTAssertFalse(restarted.accounts.contains { $0.kind == .grok })
     }
 
     func testAddKeepsCodexLast() {
         let store = AccountStore(defaults: ephemeralDefaults(),
-                                 hasClaudeMain: { false }, hasCodex: { true }, hasGrok: { false })
+                                 hasClaudeMain: { false }, hasCodex: { true }, hasGrok: { false }, hasGoogle: { false })
         store.add(Account(id: UUID(), name: "Claude 2", kind: .claudeOAuth, email: nil))
         XCTAssertEqual(store.accounts.last?.kind, .codex)
         XCTAssertEqual(store.accounts.first?.kind, .claudeOAuth)
@@ -323,16 +323,16 @@ final class AccountStoreTests: XCTestCase {
 
     func testPersistenceRoundtrip() {
         let d = ephemeralDefaults()
-        let store1 = AccountStore(defaults: d, hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false })
+        let store1 = AccountStore(defaults: d, hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         let id = UUID()
         store1.add(Account(id: id, name: "Extra", kind: .claudeOAuth, email: "a@b.c"))
-        let store2 = AccountStore(defaults: d, hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false })
+        let store2 = AccountStore(defaults: d, hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         XCTAssertEqual(store2.accounts.first(where: { $0.id == id })?.name, "Extra")
     }
 
     func testMigratingBuiltinCodexPreservesRowAndPreventsRediscovery() throws {
         let defaults = ephemeralDefaults()
-        let store = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { true }, hasGrok: { false })
+        let store = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { true }, hasGrok: { false }, hasGoogle: { false })
         let original = try XCTUnwrap(store.accounts.first(where: { $0.kind == .codex }))
         let originalIndex = try XCTUnwrap(store.accounts.firstIndex(where: { $0.id == original.id }))
 
@@ -348,14 +348,14 @@ final class AccountStoreTests: XCTestCase {
         XCTAssertEqual(store.accounts.firstIndex(where: { $0.id == original.id }), originalIndex)
         XCTAssertTrue(store.dismissedBuiltins.contains(AccountKind.codex.rawValue))
 
-        let restarted = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { true }, hasGrok: { false })
+        let restarted = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { true }, hasGrok: { false }, hasGoogle: { false })
         XCTAssertEqual(restarted.accounts.filter { $0.kind == .codexOAuth }.count, 1)
         XCTAssertFalse(restarted.accounts.contains { $0.kind == .codex })
     }
 
     func testMigratingBuiltinClaudePreservesRowAndPreventsRediscovery() throws {
         let defaults = ephemeralDefaults()
-        let store = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { false }, hasGrok: { false })
+        let store = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         let original = try XCTUnwrap(store.accounts.first)
 
         store.migrateToOwned(id: original.id, kind: .claudeOAuth,
@@ -368,13 +368,13 @@ final class AccountStoreTests: XCTestCase {
         XCTAssertNil(migrated.claudeConfigDir)
         XCTAssertTrue(store.dismissedBuiltins.contains(AccountKind.claudeMain.rawValue))
 
-        let restarted = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { false }, hasGrok: { false })
+        let restarted = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         XCTAssertEqual(restarted.accounts.map(\.kind), [.claudeOAuth])
     }
 
     func testReconnectWithoutReturnedIdentityKeepsKnownIdentity() throws {
         let store = AccountStore(defaults: ephemeralDefaults(),
-                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false })
+                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         let id = UUID()
         store.add(Account(id: id, name: "Work", kind: .codex,
                           email: "known@ykv.lv", plan: "Pro",
@@ -389,7 +389,7 @@ final class AccountStoreTests: XCTestCase {
 
     func testRenameAndRemove() {
         let store = AccountStore(defaults: ephemeralDefaults(),
-                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false })
+                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         let id = UUID()
         store.add(Account(id: id, name: "Old", kind: .claudeOAuth, email: nil))
         store.rename(id: id, to: "New")
@@ -400,7 +400,7 @@ final class AccountStoreTests: XCTestCase {
 
     func testSetEmailPersistsEmailAndPlan() {
         let store = AccountStore(defaults: ephemeralDefaults(),
-                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false })
+                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         let id = UUID()
         store.add(Account(id: id, name: "Claude", kind: .claudeMain, email: nil))
         store.setEmail(id: id, "sasha@ykv.lv", plan: "Max 20x")
@@ -410,12 +410,12 @@ final class AccountStoreTests: XCTestCase {
 
     func testRemovingBuiltinDismissesItPermanently() throws {
         let defaults = ephemeralDefaults()
-        let store1 = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { false }, hasGrok: { false })
+        let store1 = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         let id = try XCTUnwrap(store1.accounts.first(where: { $0.kind == .claudeMain })?.id)
         store1.remove(id: id)
         XCTAssertTrue(store1.accounts.isEmpty)
         // Restart with the same "builtin present" signal — dismissal must stick.
-        let store2 = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { false }, hasGrok: { false })
+        let store2 = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         XCTAssertFalse(store2.accounts.contains { $0.kind == .claudeMain })
     }
 
@@ -423,14 +423,14 @@ final class AccountStoreTests: XCTestCase {
     // dismiss the auto-detected builtin Codex — only the builtin (codexHome == nil) does.
     func testRemovingAddedCodexDoesNotDismissBuiltin() throws {
         let defaults = ephemeralDefaults()
-        let store = AccountStore(defaults: defaults, hasClaudeMain: { false }, hasCodex: { true }, hasGrok: { false })
+        let store = AccountStore(defaults: defaults, hasClaudeMain: { false }, hasCodex: { true }, hasGrok: { false }, hasGoogle: { false })
         let addedID = UUID()
         store.add(Account(id: addedID, name: "Work", kind: .codex, email: nil,
                           codexHome: "/tmp/second-codex-home"))
         store.remove(id: addedID)
         XCTAssertFalse(store.dismissedBuiltins.contains(AccountKind.codex.rawValue))
         // Builtin codex is still present after a restart.
-        let store2 = AccountStore(defaults: defaults, hasClaudeMain: { false }, hasCodex: { true }, hasGrok: { false })
+        let store2 = AccountStore(defaults: defaults, hasClaudeMain: { false }, hasCodex: { true }, hasGrok: { false }, hasGoogle: { false })
         XCTAssertTrue(store2.accounts.contains { $0.kind == .codex && $0.codexHome == nil })
     }
 
@@ -438,14 +438,14 @@ final class AccountStoreTests: XCTestCase {
     // dismiss the auto-detected builtin claudeMain — only the builtin (configDir == nil) does.
     func testRemovingAddedClaudeCLIProfileDoesNotDismissBuiltin() throws {
         let defaults = ephemeralDefaults()
-        let store = AccountStore(defaults: defaults, hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false })
+        let store = AccountStore(defaults: defaults, hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         let addedID = UUID()
         store.add(Account(id: addedID, name: "Claude 2", kind: .claudeMain, email: nil,
                           claudeConfigDir: "/tmp/second-claude-home"))
         store.remove(id: addedID)
         XCTAssertFalse(store.dismissedBuiltins.contains(AccountKind.claudeMain.rawValue))
         // Builtin claudeMain is still discoverable after a restart.
-        let store2 = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { false }, hasGrok: { false })
+        let store2 = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         XCTAssertTrue(store2.accounts.contains { $0.kind == .claudeMain && $0.claudeConfigDir == nil })
     }
 
@@ -454,12 +454,45 @@ final class AccountStoreTests: XCTestCase {
     // substitute for the default ~/.claude one.
     func testBuiltinClaudeMainCoexistsWithCLIProfile() {
         let defaults = ephemeralDefaults()
-        let store = AccountStore(defaults: defaults, hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false })
+        let store = AccountStore(defaults: defaults, hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         store.add(Account(id: UUID(), name: "Claude 2", kind: .claudeMain, email: nil,
                           claudeConfigDir: "/tmp/second-claude-home"))
         // Restart with the default builtin now present too.
-        let store2 = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { false }, hasGrok: { false })
+        let store2 = AccountStore(defaults: defaults, hasClaudeMain: { true }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
         XCTAssertTrue(store2.accounts.contains { $0.kind == .claudeMain && $0.claudeConfigDir == nil })
         XCTAssertTrue(store2.accounts.contains { $0.claudeConfigDir == "/tmp/second-claude-home" })
+    }
+
+    func testLegacyAccountJSONWithoutRenewsOnDecodes() throws {
+        let id = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
+        let json = """
+        {"id":"\(id.uuidString)","name":"Grok","kind":"grok","email":"a@b.c","plan":"SuperGrok","codexHome":null,"claudeConfigDir":null}
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(Account.self, from: json)
+
+        XCTAssertEqual(decoded, Account(id: id, name: "Grok", kind: .grok, email: "a@b.c", plan: "SuperGrok"))
+        XCTAssertNil(decoded.renewsOn)
+    }
+
+    func testSetRenewalPersistsThroughFreshStore() throws {
+        let defaults = ephemeralDefaults()
+        let store = AccountStore(defaults: defaults,
+                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
+        let id = UUID()
+        store.add(Account(id: id, name: "Grok", kind: .grok, email: nil))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1)))
+
+        store.setRenewal(id: id, date)
+        let restarted = AccountStore(defaults: defaults,
+                                     hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
+        XCTAssertEqual(restarted.accounts.first(where: { $0.id == id })?.renewsOn, date)
+
+        store.setRenewal(id: id, nil)
+        let cleared = AccountStore(defaults: defaults,
+                                   hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
+        XCTAssertNil(cleared.accounts.first(where: { $0.id == id })?.renewsOn)
     }
 }

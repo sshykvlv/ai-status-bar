@@ -141,4 +141,67 @@ final class MenuPresentationTests: XCTestCase {
         XCTAssertEqual(MenuPresentation.statusLines(for: .failed(badge: badge)),
                        ["Session expired", "Run grok in Terminal to refresh"])
     }
+
+    func testGoogleAuthFailureOnlyRefersToAntigravity() {
+        let badge = MenuPresentation.authFailureBadge(for: .google)
+
+        XCTAssertEqual(badge, "reopen Antigravity")
+        XCTAssertEqual(MenuPresentation.statusLines(for: .failed(badge: badge)),
+                       ["Antigravity session unavailable", "Reopen Antigravity and sign in there"])
+    }
+
+    func testRenewalLineIsNilWhenUnset() {
+        XCTAssertNil(MenuPresentation.renewalLine(renewsOn: nil, now: Date(timeIntervalSince1970: 0),
+                                                  calendar: utcCalendar(), locale: posixLocale))
+    }
+
+    func testRenewalLineShowsTodayForTheSameCalendarDay() {
+        let calendar = utcCalendar()
+        let now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 23, hour: 18))!
+        let renews = calendar.date(from: DateComponents(year: 2026, month: 11, day: 23, hour: 0))!
+
+        XCTAssertEqual(MenuPresentation.renewalLine(renewsOn: renews, now: now,
+                                                    calendar: calendar, locale: posixLocale),
+                       "Renews Nov 23, 2026 · today")
+    }
+
+    func testRenewalLineShowsTomorrowAcrossTheNextMidnight() {
+        let calendar = utcCalendar()
+        // Less than 24 hours apart, but the calendar date has rolled.
+        let now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 23, hour: 23))!
+        let renews = calendar.date(from: DateComponents(year: 2026, month: 11, day: 24, hour: 1))!
+
+        XCTAssertEqual(MenuPresentation.renewalLine(renewsOn: renews, now: now,
+                                                    calendar: calendar, locale: posixLocale),
+                       "Renews Nov 24, 2026 · tomorrow")
+    }
+
+    func testRenewalLineShowsWholeCalendarDaysUntilRenewal() {
+        let calendar = utcCalendar()
+        let now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 23, hour: 15))!
+        let renews = calendar.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 8))!
+
+        XCTAssertEqual(MenuPresentation.renewalLine(renewsOn: renews, now: now,
+                                                    calendar: calendar, locale: posixLocale),
+                       "Renews Dec 3, 2026 · in 10 days")
+    }
+
+    func testRenewalLineWarnsWhenTheDateIsInThePast() {
+        let calendar = utcCalendar()
+        // Less than 24 hours ago, but the calendar date has passed.
+        let now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 23, hour: 1))!
+        let renews = calendar.date(from: DateComponents(year: 2026, month: 11, day: 22, hour: 23))!
+
+        XCTAssertEqual(MenuPresentation.renewalLine(renewsOn: renews, now: now,
+                                                    calendar: calendar, locale: posixLocale),
+                       "Renewal date passed (Nov 22, 2026)")
+    }
+
+    private var posixLocale: Locale { Locale(identifier: "en_US_POSIX") }
+
+    private func utcCalendar() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }
 }

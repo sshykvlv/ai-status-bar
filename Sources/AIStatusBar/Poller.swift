@@ -41,12 +41,15 @@ final class Poller {
     private let now: () -> Date
     // Test seam at the network boundary; production keeps the provider-specific path below.
     private let usageFetcher: ((Account) async throws -> Usage)?
+    private let googleProvider: GoogleProvider
 
     init(store: AccountStore, now: @escaping () -> Date = { Date() },
-         fetchUsage: ((Account) async throws -> Usage)? = nil) {
+         fetchUsage: ((Account) async throws -> Usage)? = nil,
+         googleProvider: GoogleProvider = GoogleProvider()) {
         self.store = store
         self.now = now
         self.usageFetcher = fetchUsage
+        self.googleProvider = googleProvider
     }
 
     func start() {
@@ -119,7 +122,8 @@ final class Poller {
             return
         }
         if force, let last = lastFetch(account.id), currentTime.timeIntervalSince(last) < 10 { return }
-        nextAllowed[account.id] = currentTime.addingTimeInterval(Self.interval - 1)
+        let interval = account.kind == .google ? GoogleProvider.minimumInterval : Self.interval - 1
+        nextAllowed[account.id] = currentTime.addingTimeInterval(interval)
         do {
             let fetched = try await fetchUsage(for: account)
             if authFailureLevel[account.id] != nil {
@@ -128,12 +132,14 @@ final class Poller {
             backoffLevel[account.id] = nil
             authFailureLevel[account.id] = nil
             authNextAllowed[account.id] = nil
-            let usage = withBurnRateForecast(account: account, usage: fetched)
-            states[account.id] = .ok(usage, fetchedAt: now())
+            let usage = withBurnRateForecast(account: account, usage: fetched.usage)
+            states[account.id] = .ok(usage, fetchedAt: fetched.fetchedAt ?? now())
             // Движок всегда обрабатывает опрос (чтобы состояние прогревалось даже пока
             // алерты выключены) — гейт "включено ли" живёт в AppDelegate, не здесь.
-            let events = alertEngine.process(accountID: account.id, accountName: account.name, usage: usage)
-            if !events.isEmpty { onAlerts?(events) }
+            if usage.statusMessage == nil {
+                let events = alertEngine.process(accountID: account.id, accountName: account.name, usage: usage)
+                if !events.isEmpty { onAlerts?(events) }
+            }
             if usageFetcher == nil { await fetchIdentityIfNeeded(account) }
         } catch is CancellationError {
             Self.log.debug("cancelled \(account.name, privacy: .public): leaving its previous state unchanged")
@@ -167,14 +173,14 @@ final class Poller {
         }
     }
 
-    private func fetchUsage(for account: Account) async throws -> Usage {
-        if let usageFetcher { return try await usageFetcher(account) }
+    private func fetchUsage(for account: Account) async throws -> (usage: Usage, fetchedAt: Date?) {
+        if let usageFetcher { return (try await usageFetcher(account), nil) }
         switch account.kind {
         case .claudeMain:
             guard let t = KeychainStore.claudeCodeTokens(configDir: account.claudeConfigDir) else {
                 throw FetchError.unauthorized
             }
-            return try await ClaudeProvider().fetchUsage(accessToken: t.accessToken)
+            return (try await ClaudeProvider().fetchUsage(accessToken: t.accessToken), nil)
         case .claudeOAuth:
             guard var t = ownTokens[account.id] ?? KeychainStore.loadOwn(accountID: account.id) else {
                 throw FetchError.unauthorized
@@ -184,14 +190,14 @@ final class Poller {
                 try? KeychainStore.saveOwn(t, accountID: account.id)
             }
             ownTokens[account.id] = t
-            return try await ClaudeProvider().fetchUsage(accessToken: t.accessToken)
+            return (try await ClaudeProvider().fetchUsage(accessToken: t.accessToken), nil)
         case .codex:
             let loaded = account.codexHome.flatMap { CodexAuth.load(homePath: $0) } ?? CodexAuth.load()
             guard let auth = loaded else { throw FetchError.unauthorized }
             // CLI credentials are read-only. Refreshing them can rotate a refresh token
             // that only the CLI is allowed to persist, so a legacy 401 becomes an
             // in-app reconnect prompt instead of mutating or invalidating the CLI session.
-            return try await CodexProvider().fetchUsage(accessToken: auth.accessToken)
+            return (try await CodexProvider().fetchUsage(accessToken: auth.accessToken), nil)
         case .codexOAuth:
             guard var tokens = ownTokens[account.id] ?? KeychainStore.loadOwn(accountID: account.id) else {
                 throw FetchError.unauthorized
@@ -201,10 +207,20 @@ final class Poller {
                 try KeychainStore.saveOwn(tokens, accountID: account.id)
             }
             ownTokens[account.id] = tokens
-            return try await CodexProvider().fetchUsage(accessToken: tokens.accessToken)
+            return (try await CodexProvider().fetchUsage(accessToken: tokens.accessToken), nil)
         case .grok:
             guard let auth = GrokAuth.load() else { throw FetchError.unauthorized }
-            return try await GrokProvider().fetchUsage(auth: auth)
+            return (try await GrokProvider().fetchUsage(auth: auth), nil)
+        case .google:
+            let snapshot = try await googleProvider.fetch()
+            switch snapshot.result {
+            case .notRunning:
+                return (Usage(fiveHour: nil, sevenDay: nil,
+                              statusMessage: "Open Antigravity to see quota"), snapshot.fetchedAt)
+            case .usage(let usage, let email, let plan):
+                if email != nil || plan != nil { store.setEmail(id: account.id, email, plan: plan) }
+                return (usage, snapshot.fetchedAt)
+            }
         }
     }
 
@@ -226,7 +242,9 @@ final class Poller {
                                 projectedExhaustion: projected)
         }
         return Usage(fiveHour: forecast(usage.fiveHour, keySuffix: "5h"),
-                     sevenDay: forecast(usage.sevenDay, keySuffix: "7d"))
+                     sevenDay: forecast(usage.sevenDay, keySuffix: "7d"),
+                     details: usage.details, statusMessage: usage.statusMessage,
+                     sourceDescription: usage.sourceDescription)
     }
 
     /// Fetches an account's identity (email + plan) once per app launch and caches
@@ -266,6 +284,8 @@ final class Poller {
             if let email = GrokAuth.load()?.email {
                 store.setEmail(id: account.id, email)
             }
+        case .google:
+            break
         }
     }
 

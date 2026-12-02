@@ -9,9 +9,24 @@ struct UsageWindow: Equatable {
     var projectedExhaustion: Date? = nil
 }
 
+struct UsageDetail: Equatable {
+    let name: String
+    let fiveHour: UsageWindow?
+    let sevenDay: UsageWindow?
+}
+
 struct Usage: Equatable {
     let fiveHour: UsageWindow?
     let sevenDay: UsageWindow?
+    /// Optional provider-specific breakdown. Google uses this for the two quota
+    /// groups shown by Antigravity while the aggregate windows remain the worst
+    /// utilization used by the menu-bar icon and alerts.
+    var details: [UsageDetail]? = nil
+    /// A healthy, actionable absence of quota data (for example Antigravity is
+    /// not open). This is intentionally not an error badge.
+    var statusMessage: String? = nil
+    /// Optional local source shown alongside freshness in the submenu.
+    var sourceDescription: String? = nil
     var worstUtilization: Double {
         max(fiveHour?.utilization ?? 0, sevenDay?.utilization ?? 0)
     }
@@ -23,6 +38,7 @@ enum AccountKind: String, Codable {
     case codex
     case codexOAuth
     case grok
+    case google
 
     var isCodex: Bool { self == .codex || self == .codexOAuth }
     var isOwned: Bool { self == .claudeOAuth || self == .codexOAuth }
@@ -41,6 +57,7 @@ struct Account: Codable, Equatable, Identifiable {
     /// Claude Code кладёт креды такого профиля в Keychain-сервис с hash-суффиксом
     /// от этого пути (см. KeychainStore.claudeCodeService). nil = основной ~/.claude.
     var claudeConfigDir: String? = nil
+    var renewsOn: Date? = nil
 
     /// True only for the bare, un-numbered placeholder ("Claude"/"Codex") that a
     /// single account of a kind starts with before it's renamed or has a fetched
@@ -54,7 +71,7 @@ struct Account: Codable, Equatable, Identifiable {
     /// name (see AppDelegate.addClaudeProfile) is covered without remembering
     /// to list it here too.
     static func isGenericPlaceholderName(_ name: String) -> Bool {
-        name == "Claude" || name == "Codex" || name == "Grok"
+        name == "Claude" || name == "Codex" || name == "Grok" || name == "Google"
     }
 
     /// Next auto-assigned name for a new Claude CLI profile account, numbered by
