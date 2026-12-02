@@ -99,6 +99,8 @@ struct AccountRowView: View {
                     // переносить строку фиксированной высоты 25pt.
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    // Причина ошибки важнее длинного email слева — режется имя.
+                    .layoutPriority(1)
             case .ok(let usage, _), .stale(let usage, _, _):
                 if let message = usage.statusMessage {
                     Text(message).font(.system(size: 10.5)).foregroundStyle(
@@ -300,7 +302,7 @@ enum MenuRowFactory {
     static func scopedChipWidth(_ limit: ScopedLimit) -> CGFloat {
         let digits = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         let text = NSMutableAttributedString(string: limit.label.uppercased() + " · ",
-                                             attributes: [.font: NSFont.systemFont(ofSize: 10)])
+                                             attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)])
         text.append(NSAttributedString(
             string: "\(displayPercent(limit.window.utilization))%",
             attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)]))
