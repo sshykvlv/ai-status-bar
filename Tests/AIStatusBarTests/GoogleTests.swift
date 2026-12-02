@@ -31,6 +31,14 @@ final class GoogleUsageParserTests: XCTestCase {
         XCTAssertEqual(usage.details?.map(\.name), ["Gemini"])
     }
 
+    func testEpochZeroAndNonNumericResetMeanNoReset() throws {
+        let data = Data(#"{"groups":[{"name":"Gemini Models","fiveHour":{"remainingFraction":0.5,"resetTime":0},"weekly":{"remainingFraction":0.5,"resetTime":"nan"}}]}"#.utf8)
+        let usage = try GoogleUsageParser.parseSummary(data)
+        XCTAssertNil(usage.fiveHour?.resetsAt)
+        XCTAssertNil(usage.sevenDay?.resetsAt)
+        XCTAssertEqual(usage.fiveHour?.utilization, 50)
+    }
+
     func testMissingAndOutOfRangeFractionsStayUnknown() throws {
         let missing = try GoogleUsageParser.parseSummary(Data(#"{"groups":[{"name":"Gemini Models","fiveHour":{"resetTime":1796126400}}]}"#.utf8))
         let invalid = try GoogleUsageParser.parseSummary(Data(#"{"groups":[{"name":"Gemini Models","fiveHour":{"remainingFraction":1.2},"weekly":{"remainingFraction":-0.1}}]}"#.utf8))
@@ -161,7 +169,55 @@ final class GoogleProcessDetectorTests: XCTestCase {
         language_ 101 user 21u IPv6 TCP *:43124 (LISTEN)
         language_ 101 user 22u IPv4 TCP 127.0.0.1:43123 (LISTEN)
         """
-        XCTAssertEqual(GoogleProcessDetector.parseListeningPorts(lsof), [43_123, 43_124])
+        XCTAssertEqual(GoogleProcessDetector.parseListeningPorts(lsof, pid: 101), [43_123, 43_124])
+    }
+
+    // Без `-a` lsof объединяет условия по ИЛИ и отдаёт порты всех процессов пользователя:
+    // CSRF-токен Antigravity ушёл бы на чужие локальные серверы.
+    func testLsofArgumentsRestrictToOneProcess() {
+        let arguments = GoogleProcessDetector.lsofArguments(for: 101)
+        XCTAssertTrue(arguments.contains("-a"), "lsof must AND the TCP filter with -p")
+        XCTAssertEqual(arguments.suffix(2), ["-p", "101"])
+    }
+
+    func testListeningPortsIgnoreOtherProcesses() {
+        let lsof = """
+        COMMAND   PID USER FD  TYPE DEVICE SIZE/OFF NODE NAME
+        node      777 user 20u IPv4 0x1 0t0 TCP 127.0.0.1:3000 (LISTEN)
+        language_ 101 user 20u IPv4 0x2 0t0 TCP 127.0.0.1:43123 (LISTEN)
+        ssh       1010 user 5u IPv4 0x3 0t0 TCP 127.0.0.1:8443 (LISTEN)
+        """
+        XCTAssertEqual(GoogleProcessDetector.parseListeningPorts(lsof, pid: 101), [43_123])
+    }
+
+    func testLsofForRealProcessReturnsOnlyItsPorts() async throws {
+        // У тестового процесса слушающих TCP-портов нет: с `-a` вывод пуст, без него сюда
+        // попали бы порты всех процессов пользователя.
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let output = try await LocalCommand.run("/usr/sbin/lsof",
+                                                GoogleProcessDetector.lsofArguments(for: pid))
+        let foreign = output.split(whereSeparator: \.isNewline).dropFirst().filter {
+            let columns = $0.split(whereSeparator: \.isWhitespace)
+            return columns.count > 1 && columns[1] != String(pid)
+        }
+        XCTAssertTrue(foreign.isEmpty, "lsof returned other processes: \(foreign.count)")
+    }
+
+    func testLocalCommandTimesOutInsteadOfHanging() async {
+        let started = Date()
+        do {
+            _ = try await LocalCommand.run("/bin/sleep", ["30"], timeout: 0.3)
+            XCTFail("expected a timeout")
+        } catch {
+            XCTAssertEqual(error as? FetchError, .network("sleep timed out"))
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
+    func testNonFiniteNumbersAreIgnored() throws {
+        let data = Data(#"{"groups":[{"name":"Gemini Models","fiveHour":{"remainingFraction":"nan"}}]}"#.utf8)
+        let usage = try GoogleUsageParser.parseSummary(data)
+        XCTAssertNil(usage.fiveHour)
     }
 }
 

@@ -25,7 +25,7 @@ enum MenuPresentation {
 
     static func windowTooltip(title: String, window: UsageWindow?) -> String {
         guard let window else { return "\(title) · no data" }
-        return "\(title) · \(Int(window.utilization))% used"
+        return "\(title) · \(displayPercent(window.utilization))% used"
     }
 
     /// Полное название лимита модели для сабменю и тултипа: «Fable weekly limit».
@@ -137,7 +137,7 @@ enum MenuPresentation {
     }
 
     private static func windowPercent(_ window: UsageWindow?) -> String {
-        window.map { "\(Int($0.utilization))%" } ?? "no data"
+        window.map { "\(displayPercent($0.utilization))%" } ?? "no data"
     }
 
     private static func accessibilityStatus(for badge: String) -> String {

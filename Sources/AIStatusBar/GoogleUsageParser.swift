@@ -159,9 +159,11 @@ enum GoogleUsageParser {
 
     private static func resetDate(in dictionary: [String: Any]) -> Date? {
         for (key, value) in dictionary where normalize(key) == "resettime" {
-            if let number = numeric(value) { return Date(timeIntervalSince1970: number) }
+            // numeric() уже разобрал строку-число; нулевая эпоха — «сброса нет», а не 1970 год.
+            if let number = numeric(value) {
+                return number > 86_400 ? Date(timeIntervalSince1970: number) : nil
+            }
             if let string = value as? String {
-                if let epoch = Double(string) { return Date(timeIntervalSince1970: epoch) }
                 let fractional = ISO8601DateFormatter()
                 fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
                 return fractional.date(from: string) ?? ISO8601DateFormatter().date(from: string)
@@ -229,11 +231,17 @@ enum GoogleUsageParser {
     }
 
     private static func numeric(_ value: Any) -> Double? {
+        // Double("nan") и Double("inf") разбираются успешно, а дальше такое число роняет Int(_:)
+        // и ломает даты сброса — нечисловое считаем отсутствующим.
+        let parsed: Double?
         if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
-            return number.doubleValue
+            parsed = number.doubleValue
+        } else if let string = value as? String {
+            parsed = Double(string)
+        } else {
+            parsed = nil
         }
-        if let string = value as? String { return Double(string) }
-        return nil
+        return parsed.flatMap { $0.isFinite ? $0 : nil }
     }
 
     private static func normalize(_ value: String) -> String {

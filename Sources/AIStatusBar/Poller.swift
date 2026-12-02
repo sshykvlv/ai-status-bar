@@ -83,18 +83,17 @@ final class Poller {
             onUpdate?(states)
             return
         }
-        let didPoll = await withTaskGroup(of: Bool.self, returning: Bool.self) { group in
+        await withTaskGroup(of: Bool.self) { group in
             for account in store.accounts {
                 group.addTask { @MainActor in
                     await self.pollIfIdle(account, force: force,
                                           retryUnauthorizedOnce: retryUnauthorizedOnce)
                 }
             }
-            var result = false
-            for await polled in group { result = result || polled }
-            return result
+            // Отдаём состояние в меню по мере готовности каждого аккаунта: медленный провайдер
+            // (обход локальных портов Antigravity) не должен задерживать строки остальных.
+            for await polled in group where polled { onUpdate?(states) }
         }
-        if didPoll { onUpdate?(states) }
     }
 
     private func pollIfIdle(_ account: Account, force: Bool,
@@ -218,7 +217,10 @@ final class Poller {
                 return (Usage(fiveHour: nil, sevenDay: nil,
                               statusMessage: "Open Antigravity to see quota"), snapshot.fetchedAt)
             case .usage(let usage, let email, let plan):
-                if email != nil || plan != nil { store.setEmail(id: account.id, email, plan: plan) }
+                // Ответ только с планом не должен стирать уже сохранённый адрес.
+                if email != nil || plan != nil {
+                    store.setEmail(id: account.id, email ?? account.email, plan: plan)
+                }
                 return (usage, snapshot.fetchedAt)
             }
         }
@@ -299,7 +301,10 @@ final class Poller {
     }
 
     private func demote(_ id: UUID, badge: String) {
-        if case let .ok(usage, at) = states[id] { states[id] = .stale(usage, fetchedAt: at, badge: badge) }
+        // Строка-подсказка («Open Antigravity…») — не данные: устаревшей её не показываем.
+        if case let .ok(usage, _) = states[id], usage.statusMessage != nil { states[id] = .failed(badge: badge) }
+        else if case let .stale(usage, _, _) = states[id], usage.statusMessage != nil { states[id] = .failed(badge: badge) }
+        else if case let .ok(usage, at) = states[id] { states[id] = .stale(usage, fetchedAt: at, badge: badge) }
         else if case let .stale(usage, at, _) = states[id] { states[id] = .stale(usage, fetchedAt: at, badge: badge) }
         else { states[id] = .failed(badge: badge) }
     }

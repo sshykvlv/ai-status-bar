@@ -19,19 +19,24 @@ struct GrokAuth: Equatable {
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return nil }
 
-        let entries = root.values.compactMap { $0 as? [String: Any] }
+        // Порядок ключей словаря случаен — сортируем, чтобы выбор записи был стабильным.
+        let entries = root.keys.sorted().compactMap { root[$0] as? [String: Any] }.filter {
+            !(($0["key"] as? String) ?? "").isEmpty && !(($0["user_id"] as? String) ?? "").isEmpty
+        }
+        // Токен уходит на api.x.ai, поэтому берём только запись, выданную ровно auth.x.ai:
+        // префикс пропустил бы auth.x.ai.evil.com. Запись без издателя — только если она одна.
         let entry = entries.first {
-            ($0["oidc_issuer"] as? String)?.hasPrefix("https://auth.x.ai") == true
-                && $0["key"] as? String != nil
-        } ?? entries.first { $0["key"] as? String != nil }
+            guard let issuer = ($0["oidc_issuer"] as? String).flatMap(URL.init(string:)) else { return false }
+            return issuer.scheme == "https" && issuer.host == "auth.x.ai"
+        } ?? (entries.count == 1 ? entries.first : nil)
 
         guard let entry,
               let key = entry["key"] as? String,
               let userID = entry["user_id"] as? String
         else { return nil }
         let expiresAt = (entry["expires_at"] as? String).flatMap(parseDate)
-        return GrokAuth(accessToken: key, userID: userID,
-                        email: entry["email"] as? String, expiresAt: expiresAt)
+        let email = (entry["email"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return GrokAuth(accessToken: key, userID: userID, email: email, expiresAt: expiresAt)
     }
 
     func isExpired(now: Date = .now) -> Bool {

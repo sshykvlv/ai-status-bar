@@ -1,5 +1,13 @@
 import Foundation
 
+/// Процент для показа. `Int(_:)` роняет приложение на NaN, бесконечности и числе больше
+/// Int.max, а значение приходит от провайдера — поэтому нечисловое считаем нулём, остальное
+/// зажимаем. Потолок 999, а не 100: перерасход выше лимита остаётся виден.
+func displayPercent(_ value: Double) -> Int {
+    guard value.isFinite else { return 0 }
+    return Int(min(max(value, 0), 999))
+}
+
 struct UsageWindow: Equatable {
     let utilization: Double      // 0…100, сколько ИЗРАСХОДОВАНО
     let resetsAt: Date?

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct GoogleLanguageServer: Equatable {
     let pid: Int32
@@ -62,13 +63,18 @@ actor GoogleProvider {
             }
         }
 
+        // «Не запущен» и отменённый опрос не кэшируем: иначе открытый следом Antigravity
+        // ещё пять минут показывал бы «Open Antigravity», а отмена — блокировала бы опрос.
         do {
             let snapshot = try await fetchFresh(at: attemptedAt)
-            cached = (attemptedAt, .success(snapshot))
+            cached = snapshot.result == .notRunning ? nil : (attemptedAt, .success(snapshot))
             return snapshot
         } catch let error as FetchError {
-            cached = (attemptedAt, .failure(error))
+            cached = error == .cancelled ? nil : (attemptedAt, .failure(error))
             throw error
+        } catch is CancellationError {
+            cached = nil
+            throw FetchError.cancelled
         } catch {
             let mapped = FetchError.fromNetwork(error)
             cached = (attemptedAt, .failure(mapped))
@@ -210,16 +216,31 @@ enum GoogleProcessDetector {
         }
     }
 
-    static func parseListeningPorts(_ output: String) -> [Int] {
+    /// Аргументы `lsof` для портов одного процесса. `-a` обязателен: без него условия
+    /// `-iTCP -sTCP:LISTEN` и `-p` складываются по ИЛИ, и lsof отдаёт слушающие порты всех
+    /// процессов пользователя — тогда CSRF-токен Antigravity ушёл бы на чужие локальные
+    /// серверы и ssh-форварды.
+    static func lsofArguments(for pid: Int32) -> [String] {
+        ["-a", "-nP", "-iTCP", "-sTCP:LISTEN", "-p", String(pid)]
+    }
+
+    /// Порты берём только из строк, где второй столбец (PID) — нужный процесс: вторая
+    /// защита на случай, если lsof всё же вернёт чужие строки.
+    static func parseListeningPorts(_ output: String, pid: Int32) -> [Int] {
         let regex = try! NSRegularExpression(pattern: #":([0-9]{1,5})\s+\(LISTEN\)"#)
         var seen = Set<Int>()
         var result: [Int] = []
-        let range = NSRange(output.startIndex..., in: output)
-        for match in regex.matches(in: output, range: range) {
-            guard let swiftRange = Range(match.range(at: 1), in: output),
-                  let port = Int(output[swiftRange]), (1...65_535).contains(port),
-                  seen.insert(port).inserted else { continue }
-            result.append(port)
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let line = String(rawLine)
+            let columns = line.split(whereSeparator: \.isWhitespace)
+            guard columns.count > 1, columns[1] == String(pid) else { continue }
+            let range = NSRange(line.startIndex..., in: line)
+            for match in regex.matches(in: line, range: range) {
+                guard let swiftRange = Range(match.range(at: 1), in: line),
+                      let port = Int(line[swiftRange]), (1...65_535).contains(port),
+                      seen.insert(port).inserted else { continue }
+                result.append(port)
+            }
         }
         return result
     }
@@ -250,12 +271,15 @@ struct LocalAntigravityEnvironment: GoogleQuotaEnvironment {
     private let http = LocalAntigravityHTTP()
 
     func languageServers() async throws -> [GoogleLanguageServer] {
-        GoogleProcessDetector.parsePS(try await run("/bin/ps", ["-ax", "-o", "pid=,command="]))
+        // Только свои процессы (-x без -a): чужой language server нам не нужен. -ww — без обрезки
+        // командной строки, где лежат --csrf_token и порт.
+        GoogleProcessDetector.parsePS(try await run("/bin/ps", ["-xww", "-o", "pid=,command="]))
     }
 
     func listeningPorts(for pid: Int32) async throws -> [Int] {
         GoogleProcessDetector.parseListeningPorts(
-            try await run("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-p", String(pid)])
+            try await run("/usr/sbin/lsof", GoogleProcessDetector.lsofArguments(for: pid)),
+            pid: pid
         )
     }
 
@@ -264,22 +288,61 @@ struct LocalAntigravityEnvironment: GoogleQuotaEnvironment {
     }
 
     private func run(_ executable: String, _ arguments: [String]) async throws -> String {
+        try await LocalCommand.run(executable, arguments)
+    }
+}
+
+/// Запуск системной утилиты с потолком по времени. Без потолка зависший `ps` или `lsof`
+/// навсегда держит опрос Google. stderr уходит в /dev/null: непрочитанный pipe у болтливой
+/// утилиты заполняется и блокирует её.
+///
+/// По таймауту ответ отдаётся сразу, не дожидаясь утилиты: если она (или её дочерний процесс,
+/// держащий pipe) не умрёт и от SIGKILL, опрос всё равно не зависнет. Ответ выдаётся ровно
+/// один раз — его охраняет `resumed`.
+enum LocalCommand {
+    static let defaultTimeout: TimeInterval = 5
+    static let killGrace: TimeInterval = 1
+
+    static func run(_ executable: String, _ arguments: [String],
+                    timeout: TimeInterval = defaultTimeout) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
+            let resumed = OSAllocatedUnfairLock(initialState: false)
+            let finish: @Sendable (Result<String, Error>) -> Void = { result in
+                let first = resumed.withLock { done -> Bool in
+                    defer { done = true }
+                    return !done
+                }
+                if first { continuation.resume(with: result) }
+            }
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()
                 let output = Pipe()
                 process.executableURL = URL(fileURLWithPath: executable)
                 process.arguments = arguments
+                process.standardInput = FileHandle.nullDevice
                 process.standardOutput = output
-                process.standardError = Pipe()
+                process.standardError = FileHandle.nullDevice
                 do {
                     try process.run()
-                    let data = output.fileHandleForReading.readDataToEndOfFile()
-                    process.waitUntilExit()
-                    continuation.resume(returning: String(decoding: data, as: UTF8.self))
                 } catch {
-                    continuation.resume(throwing: error)
+                    finish(.failure(error))
+                    return
                 }
+                let pid = process.processIdentifier
+                let name = URL(fileURLWithPath: executable).lastPathComponent
+                let watchdog = DispatchWorkItem {
+                    guard process.isRunning else { return }
+                    finish(.failure(FetchError.network("\(name) timed out")))
+                    process.terminate()
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + killGrace) {
+                        if process.isRunning { kill(pid, SIGKILL) }
+                    }
+                }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: watchdog)
+                let data = output.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                watchdog.cancel()
+                finish(.success(String(decoding: data, as: UTF8.self)))
             }
         }
     }
@@ -316,7 +379,16 @@ private final class LocalAntigravityHTTP: @unchecked Sendable {
     }
 }
 
-private final class LocalhostTrustDelegate: NSObject, URLSessionDelegate {
+private final class LocalhostTrustDelegate: NSObject, URLSessionTaskDelegate {
+    // Редиректы запрещены: заголовок с CSRF-токеном не должен уйти никуда, кроме 127.0.0.1.
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
