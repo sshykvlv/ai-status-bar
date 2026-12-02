@@ -311,16 +311,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let id = item.representedObject as? UUID,
                   let account = store.accounts.first(where: { $0.id == id }),
                   let host = item.view as? NSHostingView<AccountRowView> else { continue }
-            let accessibilityTitle = MenuPresentation.accessibilityTitle(
-                account: account, state: poller.state(for: id))
-            host.rootView = AccountRowView(name: account.name, state: poller.state(for: id),
+            let state = poller.state(for: id)
+            let accessibilityTitle = MenuPresentation.accessibilityTitle(account: account, state: state)
+            // Ширину открытого меню не трогаем: что не влезло, вернётся после
+            // пересборки в menuDidClose.
+            let layout = MenuRowFactory.inPlaceLayout(width: host.frame.width, state: state)
+            host.rootView = AccountRowView(name: account.name, state: state,
                                            kind: account.kind, email: account.email, plan: account.plan,
                                            accessibilityTitle: accessibilityTitle,
-                                           // Ширину открытого меню не трогаем: чип, которому
-                                           // не хватило места, появится после пересборки
-                                           // в menuDidClose.
-                                           maxScopedChips: MenuRowFactory.scopedChipsFitting(
-                                               width: host.frame.width, state: poller.state(for: id)))
+                                           maxScopedChips: layout.maxScopedChips,
+                                           showsResets: layout.showsResets)
             item.title = accessibilityTitle
         }
     }

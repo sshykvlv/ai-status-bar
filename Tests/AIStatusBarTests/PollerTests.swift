@@ -31,6 +31,38 @@ final class PollerTests: XCTestCase {
         XCTAssertEqual(usage, fetched)
     }
 
+    /// Группы Google получают прогноз по своим окнам, по часам опроса: 20% → 50%
+    /// за 15 минут = 2%/мин, оставшиеся 50% кончатся через 25 минут.
+    @MainActor
+    func testGoogleGroupWindowsGetBurnRateForecast() async {
+        let store = AccountStore(defaults: UserDefaults(suiteName: "aistatusbar.test.\(UUID().uuidString)")!,
+                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
+        let id = UUID()
+        store.add(Account(id: id, name: "Test", kind: .claudeMain, email: nil,
+                          claudeConfigDir: "/unused-because-fetch-is-injected"))
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        let reset = base.addingTimeInterval(5 * 3_600)
+        var clock = base
+        var gemini: Double = 20
+        let poller = Poller(store: store, now: { clock }, fetchUsage: { _ in
+            Usage(fiveHour: .init(utilization: gemini, resetsAt: reset), sevenDay: nil,
+                  details: [UsageDetail(name: "Gemini", fiveHour: .init(utilization: gemini, resetsAt: reset),
+                                        sevenDay: .init(utilization: 10, resetsAt: reset))])
+        })
+
+        await poller.pollAll(force: true)
+        clock = base.addingTimeInterval(15 * 60)
+        gemini = 50
+        await poller.pollAll(force: true)
+
+        guard case .ok(let usage, _) = poller.state(for: id), let group = usage.details?.first else {
+            return XCTFail("expected .ok with a Google group, got \(poller.state(for: id))")
+        }
+        XCTAssertEqual(group.fiveHour?.projectedExhaustion, base.addingTimeInterval(40 * 60))
+        // Ровный расход — прогноза нет: окно не кончится раньше сброса.
+        XCTAssertNil(group.sevenDay?.projectedExhaustion)
+    }
+
     func testWorstUtilizationTakesMax() {
         let u = Usage(fiveHour: .init(utilization: 30, resetsAt: nil),
                       sevenDay: .init(utilization: 80, resetsAt: nil))

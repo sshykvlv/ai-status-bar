@@ -144,27 +144,65 @@ final class MenuPresentationTests: XCTestCase {
         let now = Date()
         let scoped = Usage(fiveHour: nil, sevenDay: nil,
                            scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 57, resetsAt: nil))])
-        let exhausted = Usage(fiveHour: nil, sevenDay: nil,
-                              scoped: [ScopedLimit(label: "Fable", window: .init(
-                                  utilization: 100, resetsAt: now.addingTimeInterval(86_400)))])
         let state = AccountState.ok(scoped, fetchedAt: now)
         let builtPending = MenuRowFactory.rowWidth(for: .pending)
         let builtScoped = MenuRowFactory.rowWidth(for: state)
 
-        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtPending, state: state), 0)
-        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtScoped, state: state), 1)
-        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtScoped - 1, state: state), 0)
-        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: 100, state: state), 0)
-        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: 10_000, state: .pending), 0)
-        // Чип разросся до «100% · время» при открытом меню — в старую ширину не лезет.
-        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtScoped,
-                                                         state: .ok(exhausted, fetchedAt: now)), 0)
-        XCTAssertEqual(MenuRowFactory.rowWidth(
-            for: state, maxScopedChips: MenuRowFactory.scopedChipsFitting(width: builtPending, state: state)),
-            builtPending)
-        XCTAssertEqual(MenuRowFactory.rowWidth(
-            for: state, maxScopedChips: MenuRowFactory.scopedChipsFitting(width: builtScoped, state: state)),
-            builtScoped)
+        XCTAssertTrue(MenuRowFactory.inPlaceLayout(width: builtScoped, state: state) == (.max, true))
+        XCTAssertEqual(MenuRowFactory.inPlaceLayout(width: builtPending, state: state).maxScopedChips, 0)
+        XCTAssertEqual(MenuRowFactory.inPlaceLayout(width: builtScoped - 1, state: state).maxScopedChips, 0)
+        XCTAssertTrue(MenuRowFactory.inPlaceLayout(width: 10_000, state: .pending) == (.max, true))
+        for width in [builtPending, builtScoped - 1, builtScoped, 100] {
+            let layout = MenuRowFactory.inPlaceLayout(width: width, state: state)
+            XCTAssertLessThanOrEqual(MenuRowFactory.rowWidth(for: state, maxScopedChips: layout.maxScopedChips,
+                                                             showsResets: layout.showsResets),
+                                     max(width, builtPending) + 0.5)
+        }
+    }
+
+    /// Чип модели дорос до 100% при открытом меню: время сброса в старую ширину
+    /// не лезет — чип остаётся, без времени, а не пропадает до следующего открытия.
+    func testModelChipThatHitsLimitWhileMenuIsOpenStaysVisibleWithoutResetTime() {
+        let now = Date()
+        let reset = now.addingTimeInterval(86_400)
+        let calm = AccountState.ok(Usage(fiveHour: nil, sevenDay: nil,
+                                         scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 98, resetsAt: reset))]),
+                                   fetchedAt: now)
+        let exhausted = AccountState.ok(Usage(fiveHour: nil, sevenDay: nil,
+                                              scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 100, resetsAt: reset))]),
+                                        fetchedAt: now)
+        let built = MenuRowFactory.rowWidth(for: calm)
+
+        let layout = MenuRowFactory.inPlaceLayout(width: built, state: exhausted)
+        XCTAssertEqual(layout.maxScopedChips, 1)
+        XCTAssertFalse(layout.showsResets)
+        XCTAssertLessThanOrEqual(MenuRowFactory.rowWidth(for: exhausted, maxScopedChips: 1, showsResets: false),
+                                 built + 0.5)
+        // После закрытия меню строка пересобирается во всю ширину — со временем.
+        XCTAssertTrue(MenuRowFactory.inPlaceLayout(width: MenuRowFactory.rowWidth(for: exhausted),
+                                                   state: exhausted) == (.max, true))
+    }
+
+    /// Исчерпанные 5H и 7D дописывают время сброса — строка обязана стать шире
+    /// ровно на эти добавки, иначе их место отнимается у имени аккаунта.
+    func testExhaustedWindowsWidenTheRowInsteadOfSqueezingTheName() {
+        let now = Date()
+        let calm = Usage(fiveHour: .init(utilization: 40, resetsAt: now.addingTimeInterval(3_600)),
+                         sevenDay: .init(utilization: 50, resetsAt: now.addingTimeInterval(86_400)))
+        let out = Usage(fiveHour: .init(utilization: 100, resetsAt: now.addingTimeInterval(3_600)),
+                        sevenDay: .init(utilization: 100, resetsAt: now.addingTimeInterval(86_400)))
+        let extra5h = MenuRowFactory.chipWidth(short: "5H", window: out.fiveHour)
+            - MenuRowFactory.chipWidth(short: "5H", window: out.fiveHour, showsReset: false)
+        let extra7d = MenuRowFactory.chipWidth(short: "7D", window: out.sevenDay)
+            - MenuRowFactory.chipWidth(short: "7D", window: out.sevenDay, showsReset: false)
+
+        XCTAssertEqual(MenuRowFactory.rowWidth(for: .ok(calm, fetchedAt: now)), MenuRowFactory.rowWidth)
+        XCTAssertGreaterThan(extra5h, 20)
+        XCTAssertGreaterThan(extra7d, 20)
+        XCTAssertEqual(MenuRowFactory.rowWidth(for: .ok(out, fetchedAt: now)),
+                       MenuRowFactory.rowWidth + extra5h + extra7d, accuracy: 0.01)
+        XCTAssertEqual(MenuRowFactory.rowWidth(for: .ok(out, fetchedAt: now), showsResets: false),
+                       MenuRowFactory.rowWidth)
     }
 
     /// Подменю Google: по строке на каждое окно каждой группы — со сбросом и
