@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct GoogleLanguageServer: Equatable {
     let pid: Int32
@@ -210,16 +211,31 @@ enum GoogleProcessDetector {
         }
     }
 
-    static func parseListeningPorts(_ output: String) -> [Int] {
+    /// Аргументы `lsof` для портов одного процесса. `-a` обязателен: без него условия
+    /// `-iTCP -sTCP:LISTEN` и `-p` складываются по ИЛИ, и lsof отдаёт слушающие порты всех
+    /// процессов пользователя — тогда CSRF-токен Antigravity ушёл бы на чужие локальные
+    /// серверы и ssh-форварды.
+    static func lsofArguments(for pid: Int32) -> [String] {
+        ["-a", "-nP", "-iTCP", "-sTCP:LISTEN", "-p", String(pid)]
+    }
+
+    /// Порты берём только из строк, где второй столбец (PID) — нужный процесс: вторая
+    /// защита на случай, если lsof всё же вернёт чужие строки.
+    static func parseListeningPorts(_ output: String, pid: Int32) -> [Int] {
         let regex = try! NSRegularExpression(pattern: #":([0-9]{1,5})\s+\(LISTEN\)"#)
         var seen = Set<Int>()
         var result: [Int] = []
-        let range = NSRange(output.startIndex..., in: output)
-        for match in regex.matches(in: output, range: range) {
-            guard let swiftRange = Range(match.range(at: 1), in: output),
-                  let port = Int(output[swiftRange]), (1...65_535).contains(port),
-                  seen.insert(port).inserted else { continue }
-            result.append(port)
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let line = String(rawLine)
+            let columns = line.split(whereSeparator: \.isWhitespace)
+            guard columns.count > 1, columns[1] == String(pid) else { continue }
+            let range = NSRange(line.startIndex..., in: line)
+            for match in regex.matches(in: line, range: range) {
+                guard let swiftRange = Range(match.range(at: 1), in: line),
+                      let port = Int(line[swiftRange]), (1...65_535).contains(port),
+                      seen.insert(port).inserted else { continue }
+                result.append(port)
+            }
         }
         return result
     }
@@ -255,7 +271,8 @@ struct LocalAntigravityEnvironment: GoogleQuotaEnvironment {
 
     func listeningPorts(for pid: Int32) async throws -> [Int] {
         GoogleProcessDetector.parseListeningPorts(
-            try await run("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-p", String(pid)])
+            try await run("/usr/sbin/lsof", GoogleProcessDetector.lsofArguments(for: pid)),
+            pid: pid
         )
     }
 
@@ -264,21 +281,48 @@ struct LocalAntigravityEnvironment: GoogleQuotaEnvironment {
     }
 
     private func run(_ executable: String, _ arguments: [String]) async throws -> String {
+        try await LocalCommand.run(executable, arguments)
+    }
+}
+
+/// Запуск системной утилиты с потолком по времени. Без потолка зависший `ps` или `lsof`
+/// навсегда держит опрос Google. stderr уходит в /dev/null: непрочитанный pipe у болтливой
+/// утилиты заполняется и блокирует её.
+enum LocalCommand {
+    static let defaultTimeout: TimeInterval = 5
+
+    static func run(_ executable: String, _ arguments: [String],
+                    timeout: TimeInterval = defaultTimeout) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()
                 let output = Pipe()
                 process.executableURL = URL(fileURLWithPath: executable)
                 process.arguments = arguments
+                process.standardInput = FileHandle.nullDevice
                 process.standardOutput = output
-                process.standardError = Pipe()
+                process.standardError = FileHandle.nullDevice
                 do {
                     try process.run()
-                    let data = output.fileHandleForReading.readDataToEndOfFile()
-                    process.waitUntilExit()
-                    continuation.resume(returning: String(decoding: data, as: UTF8.self))
                 } catch {
                     continuation.resume(throwing: error)
+                    return
+                }
+                let timedOut = OSAllocatedUnfairLock(initialState: false)
+                let watchdog = DispatchWorkItem {
+                    guard process.isRunning else { return }
+                    timedOut.withLock { $0 = true }
+                    process.terminate()
+                }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: watchdog)
+                let data = output.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                watchdog.cancel()
+                if timedOut.withLock({ $0 }) {
+                    let name = URL(fileURLWithPath: executable).lastPathComponent
+                    continuation.resume(throwing: FetchError.network("\(name) timed out"))
+                } else {
+                    continuation.resume(returning: String(decoding: data, as: UTF8.self))
                 }
             }
         }

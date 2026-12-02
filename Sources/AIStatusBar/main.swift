@@ -243,8 +243,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard usage.statusMessage == nil else { return }
         if let details = usage.details, !details.isEmpty {
             for detail in details {
-                let five = detail.fiveHour.map { "\(Int($0.utilization))%" } ?? "—"
-                let seven = detail.sevenDay.map { "\(Int($0.utilization))%" } ?? "—"
+                let five = detail.fiveHour.map { "\(displayPercent($0.utilization))%" } ?? "—"
+                let seven = detail.sevenDay.map { "\(displayPercent($0.utilization))%" } ?? "—"
                 sub.addItem(infoItem("\(detail.name) 5H · \(five) · 7D · \(seven)",
                                      color: .labelColor, semiboldPrefix: detail.name))
             }
@@ -349,7 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             switch poller.state(for: account.id) {
             case .ok(let usage, _), .stale(let usage, _, _):
                 guard usage.statusMessage == nil else { return nil }
-                pct = Int(usage.worstUtilization)
+                pct = displayPercent(usage.worstUtilization)
             case .failed, .pending: return nil   // skip accounts with no data
             }
             let label = (Account.isGenericPlaceholderName(account.name) ? account.email : nil) ?? account.name

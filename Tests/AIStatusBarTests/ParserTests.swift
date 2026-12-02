@@ -127,4 +127,15 @@ final class ParserTests: XCTestCase {
         let usage = try CodexUsageParser.parse(Data(#"{"rate_limit":{}}"#.utf8))
         XCTAssertNil(usage.fiveHour); XCTAssertNil(usage.sevenDay)
     }
+
+    // Int(_:) падает на NaN, бесконечности и числе больше Int.max — процент приходит от провайдера.
+    func testDisplayPercentNeverTraps() {
+        XCTAssertEqual(displayPercent(57.9), 57)
+        XCTAssertEqual(displayPercent(.nan), 0)
+        XCTAssertEqual(displayPercent(.infinity), 0)
+        XCTAssertEqual(displayPercent(-.infinity), 0)
+        XCTAssertEqual(displayPercent(1e30), 999)
+        XCTAssertEqual(displayPercent(-5), 0)
+        XCTAssertEqual(displayPercent(130), 130)
+    }
 }

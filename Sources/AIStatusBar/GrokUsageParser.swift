@@ -12,7 +12,8 @@ enum GrokUsageParser {
             return Usage(fiveHour: nil, sevenDay: nil)
         }
         guard let percent = ((config["creditUsagePercent"]
-                              ?? config["credit_usage_percent"]) as? NSNumber)?.doubleValue else {
+                              ?? config["credit_usage_percent"]) as? NSNumber)?.doubleValue,
+              percent.isFinite else {
             return Usage(fiveHour: nil, sevenDay: nil)
         }
         let resetString = (period?["end"] as? String) ?? (config["billingPeriodEnd"] as? String)

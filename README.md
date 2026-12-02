@@ -16,7 +16,7 @@ The in-app updater verifies each download in an isolated staging directory, then
 
 ## Usage
 
-Your existing Claude Code, Codex, and Grok CLI accounts are detected automatically so an upgrade does not lose any rows.
+Your existing Claude Code, Codex, and Grok CLI accounts are detected automatically so an upgrade does not lose any rows. A Google row also appears on its own when Antigravity.app or the `agy` CLI is installed; remove it from the menu if you do not want it.
 
 On first launch macOS will ask to allow access to the "Claude Code-credentials" Keychain item — that's the app reading your existing Claude Code login (read-only, see Privacy below) to show its usage. Click **Always Allow** and you're set.
 

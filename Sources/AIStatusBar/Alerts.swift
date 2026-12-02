@@ -50,7 +50,7 @@ final class AlertEngine {
         if new < previous - 30 {
             if previous >= 80 {
                 return [AlertEvent(accountName: accountName, windowLabel: windowLabel,
-                                    utilization: Int(new), resetsAt: window.resetsAt, kind: .reset)]
+                                    utilization: displayPercent(new), resetsAt: window.resetsAt, kind: .reset)]
             }
             return []
         }
@@ -59,11 +59,11 @@ final class AlertEngine {
         // срочный (90) — одно уведомление, не два.
         if previous < 90, new >= 90 {
             return [AlertEvent(accountName: accountName, windowLabel: windowLabel,
-                                utilization: Int(new), resetsAt: window.resetsAt, kind: .threshold(90))]
+                                utilization: displayPercent(new), resetsAt: window.resetsAt, kind: .threshold(90))]
         }
         if previous < 80, new >= 80 {
             return [AlertEvent(accountName: accountName, windowLabel: windowLabel,
-                                utilization: Int(new), resetsAt: window.resetsAt, kind: .threshold(80))]
+                                utilization: displayPercent(new), resetsAt: window.resetsAt, kind: .threshold(80))]
         }
         return []
     }

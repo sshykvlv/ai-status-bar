@@ -229,11 +229,17 @@ enum GoogleUsageParser {
     }
 
     private static func numeric(_ value: Any) -> Double? {
+        // Double("nan") и Double("inf") разбираются успешно, а дальше такое число роняет Int(_:)
+        // и ломает даты сброса — нечисловое считаем отсутствующим.
+        let parsed: Double?
         if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
-            return number.doubleValue
+            parsed = number.doubleValue
+        } else if let string = value as? String {
+            parsed = Double(string)
+        } else {
+            parsed = nil
         }
-        if let string = value as? String { return Double(string) }
-        return nil
+        return parsed.flatMap { $0.isFinite ? $0 : nil }
     }
 
     private static func normalize(_ value: String) -> String {

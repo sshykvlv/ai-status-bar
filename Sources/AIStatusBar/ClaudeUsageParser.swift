@@ -32,7 +32,7 @@ enum ClaudeUsageParser {
                   let scope = limit["scope"] as? [String: Any],
                   let model = scope["model"] as? [String: Any],
                   let name = model["display_name"] as? String, !name.isEmpty,
-                  let percent = (limit["percent"] as? NSNumber)?.doubleValue,
+                  let percent = (limit["percent"] as? NSNumber)?.doubleValue, percent.isFinite,
                   seen.insert(name).inserted else { return nil }
             return ScopedLimit(label: name,
                                window: UsageWindow(utilization: percent,
@@ -42,7 +42,8 @@ enum ClaudeUsageParser {
 
     private static func window(_ any: Any?) -> UsageWindow? {
         guard let d = any as? [String: Any] else { return nil }
-        let util = (d["utilization"] as? NSNumber)?.doubleValue ?? 0
+        let raw = (d["utilization"] as? NSNumber)?.doubleValue ?? 0
+        let util = raw.isFinite ? raw : 0
         return UsageWindow(utilization: util, resetsAt: date(d["resets_at"]))
     }
 

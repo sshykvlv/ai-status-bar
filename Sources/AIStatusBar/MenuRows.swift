@@ -58,7 +58,7 @@ struct AccountRowView: View {
     static func windowDetail(title: String, window: UsageWindow?)
         -> (summary: String, reset: String?, forecast: String?) {
         guard let window else { return ("\(title) — no data", nil, nil) }
-        let summary = "\(title) — \(Int(window.utilization))%"
+        let summary = "\(title) — \(displayPercent(window.utilization))%"
         var reset: String? = nil
         if let resetsAt = window.resetsAt, let absolute = ResetClock.label(resetsAt) {
             let rel = RelativeDateTimeFormatter(); rel.unitsStyle = .full
@@ -246,7 +246,7 @@ private struct WindowChip: View {
             (Text(short + " · ")
                 .font(.system(size: 10))
                 .foregroundColor(plateText ?? (hovered ? .white : Color(nsColor: .secondaryLabelColor)))
-             + Text(window.map { "\(Int($0.utilization))%" } ?? "—")
+             + Text(window.map { "\(displayPercent($0.utilization))%" } ?? "—")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(percentColor)
              + Text(resetSuffix)

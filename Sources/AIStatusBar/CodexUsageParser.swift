@@ -23,7 +23,7 @@ enum CodexUsageParser {
 
     private static func window(_ any: Any?) -> ParsedWindow? {
         guard let d = any as? [String: Any],
-              let util = (d["used_percent"] as? NSNumber)?.doubleValue else { return nil }
+              let util = (d["used_percent"] as? NSNumber)?.doubleValue, util.isFinite else { return nil }
         let resets = (d["reset_at"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
         let duration = (d["limit_window_seconds"] as? NSNumber)?.doubleValue
         return ParsedWindow(usage: UsageWindow(utilization: util, resetsAt: resets),
