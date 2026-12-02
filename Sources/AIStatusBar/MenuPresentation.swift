@@ -33,6 +33,22 @@ enum MenuPresentation {
         "\(limit.label) weekly limit"
     }
 
+    /// Окна, которые подменю аккаунта показывает построчно (со сбросом и прогнозом).
+    /// У Google — по два окна на каждую группу квот вместо сводного худшего, иначе
+    /// не видно, когда вернётся конкретная группа.
+    static func submenuWindows(usage: Usage) -> [(title: String, window: UsageWindow?)] {
+        guard usage.statusMessage == nil else { return [] }
+        if let details = usage.details, !details.isEmpty {
+            return details.flatMap { detail in
+                [(title: "\(detail.name) · 5-hour", window: detail.fiveHour),
+                 (title: "\(detail.name) · weekly", window: detail.sevenDay)]
+            }
+        }
+        return [(title: "5-hour window", window: usage.fiveHour),
+                (title: "Weekly window", window: usage.sevenDay)]
+            + usage.scoped.map { (title: scopedTitle($0), window: Optional($0.window)) }
+    }
+
     static func statusLines(for state: AccountState, now: Date = .now) -> [String] {
         switch state {
         case .pending:
@@ -52,11 +68,14 @@ enum MenuPresentation {
             if badge == "rate-limited" { return ["Temporarily rate-limited"] }
             return [badge]
         case .stale(_, let fetchedAt, let badge):
+            // Цифры в строке уже старые — подменю обязано сказать, насколько.
             if badge == grokAuthFailureBadge {
-                return ["Session expired", "Run grok in Terminal to refresh"]
+                return ["Session expired", "Run grok in Terminal to refresh",
+                        freshness(fetchedAt: fetchedAt, now: now)]
             }
             if badge == googleAuthFailureBadge {
-                return ["Antigravity session unavailable", "Reopen Antigravity and sign in there"]
+                return ["Antigravity session unavailable", "Reopen Antigravity and sign in there",
+                        freshness(fetchedAt: fetchedAt, now: now)]
             }
             if badge == authFailureBadge {
                 return ["Session expired", freshness(fetchedAt: fetchedAt, now: now)]

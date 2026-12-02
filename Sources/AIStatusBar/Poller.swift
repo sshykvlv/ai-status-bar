@@ -247,9 +247,16 @@ final class Poller {
             ScopedLimit(label: limit.label,
                         window: forecast(limit.window, keySuffix: "scoped:\(limit.label)") ?? limit.window)
         }
+        // Группы квот Google — тот же прогноз по каждому окну группы: подменю показывает
+        // их построчно, и сводное «худшее» окно не говорит, какая группа кончится первой.
+        let details = usage.details?.map { detail in
+            UsageDetail(name: detail.name,
+                        fiveHour: forecast(detail.fiveHour, keySuffix: "detail:\(detail.name):5h"),
+                        sevenDay: forecast(detail.sevenDay, keySuffix: "detail:\(detail.name):7d"))
+        }
         return Usage(fiveHour: forecast(usage.fiveHour, keySuffix: "5h"),
                      sevenDay: forecast(usage.sevenDay, keySuffix: "7d"),
-                     details: usage.details, statusMessage: usage.statusMessage,
+                     details: details, statusMessage: usage.statusMessage,
                      sourceDescription: usage.sourceDescription,
                      scoped: scoped)
     }

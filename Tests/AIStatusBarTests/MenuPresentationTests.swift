@@ -113,36 +113,97 @@ final class MenuPresentationTests: XCTestCase {
 
     func testScopedLimitRowIsWiderOnlyForAccountsThatHaveOne() {
         let plain = Usage(fiveHour: nil, sevenDay: nil)
-        let scoped = Usage(fiveHour: nil, sevenDay: nil,
-                           scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 57, resetsAt: nil))])
+        let fable = ScopedLimit(label: "Fable", window: .init(utilization: 57, resetsAt: nil))
+        let scoped = Usage(fiveHour: nil, sevenDay: nil, scoped: [fable])
+        let chip = MenuRowFactory.scopedChipWidth(fable)
 
         XCTAssertEqual(MenuRowFactory.rowWidth(for: .ok(plain, fetchedAt: .now)), MenuRowFactory.rowWidth)
         XCTAssertEqual(MenuRowFactory.rowWidth(for: .pending), MenuRowFactory.rowWidth)
-        XCTAssertEqual(MenuRowFactory.rowWidth(for: .ok(scoped, fetchedAt: .now)),
-                       MenuRowFactory.rowWidth + MenuRowFactory.scopedChipWidth)
+        XCTAssertEqual(MenuRowFactory.rowWidth(for: .ok(scoped, fetchedAt: .now)), MenuRowFactory.rowWidth + chip)
         XCTAssertEqual(MenuRowFactory.rowWidth(for: .stale(scoped, fetchedAt: .now, badge: "offline")),
-                       MenuRowFactory.rowWidth + MenuRowFactory.scopedChipWidth)
+                       MenuRowFactory.rowWidth + chip)
         XCTAssertEqual(MenuRowFactory.rowWidth(for: .failed(badge: "offline")), MenuRowFactory.rowWidth)
+    }
+
+    /// Ширина чипа — по тексту: исчерпанный лимит дописывает время сброса и обязан
+    /// получить больше места, чем спокойный, иначе чип обрезается.
+    func testExhaustedModelChipIsMeasuredWiderThanCalmOne() {
+        let now = Date()
+        let calm = ScopedLimit(label: "Fable", window: .init(utilization: 57, resetsAt: now.addingTimeInterval(86_400)))
+        let out = ScopedLimit(label: "Fable", window: .init(utilization: 100, resetsAt: now.addingTimeInterval(86_400)))
+        let calmWidth = MenuRowFactory.scopedChipWidth(calm)
+
+        XCTAssertGreaterThan(calmWidth, 60)
+        XCTAssertLessThan(calmWidth, 100)
+        XCTAssertGreaterThan(MenuRowFactory.scopedChipWidth(out), calmWidth + 25)
     }
 
     /// Открытое меню ширину не меняет: строка, построенная без чипа, не получает
     /// содержимое шире себя, когда данные приходят уже при открытом меню.
     func testRowRefreshedInPlaceNeverOutgrowsTheWidthItWasBuiltWith() {
+        let now = Date()
         let scoped = Usage(fiveHour: nil, sevenDay: nil,
                            scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 57, resetsAt: nil))])
+        let exhausted = Usage(fiveHour: nil, sevenDay: nil,
+                              scoped: [ScopedLimit(label: "Fable", window: .init(
+                                  utilization: 100, resetsAt: now.addingTimeInterval(86_400)))])
+        let state = AccountState.ok(scoped, fetchedAt: now)
         let builtPending = MenuRowFactory.rowWidth(for: .pending)
-        let builtScoped = MenuRowFactory.rowWidth(for: .ok(scoped, fetchedAt: .now))
+        let builtScoped = MenuRowFactory.rowWidth(for: state)
 
-        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtPending), 0)
-        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtScoped), 1)
-        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtScoped - 1), 0)
-        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: 100), 0)
+        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtPending, state: state), 0)
+        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtScoped, state: state), 1)
+        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtScoped - 1, state: state), 0)
+        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: 100, state: state), 0)
+        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: 10_000, state: .pending), 0)
+        // Чип разросся до «100% · время» при открытом меню — в старую ширину не лезет.
+        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtScoped,
+                                                         state: .ok(exhausted, fetchedAt: now)), 0)
         XCTAssertEqual(MenuRowFactory.rowWidth(
-            for: .ok(scoped, fetchedAt: .now),
-            maxScopedChips: MenuRowFactory.scopedChipsFitting(width: builtPending)), builtPending)
+            for: state, maxScopedChips: MenuRowFactory.scopedChipsFitting(width: builtPending, state: state)),
+            builtPending)
         XCTAssertEqual(MenuRowFactory.rowWidth(
-            for: .ok(scoped, fetchedAt: .now),
-            maxScopedChips: MenuRowFactory.scopedChipsFitting(width: builtScoped)), builtScoped)
+            for: state, maxScopedChips: MenuRowFactory.scopedChipsFitting(width: builtScoped, state: state)),
+            builtScoped)
+    }
+
+    /// Подменю Google: по строке на каждое окно каждой группы — со сбросом и
+    /// прогнозом, а не одна сводка «5H · x% · 7D · y%» без времени.
+    func testGoogleSubmenuListsEveryGroupWindowSeparately() {
+        let reset = Date(timeIntervalSince1970: 1_800_000_000)
+        let usage = Usage(fiveHour: .init(utilization: 60, resetsAt: reset),
+                          sevenDay: .init(utilization: 30, resetsAt: reset),
+                          details: [UsageDetail(name: "Gemini", fiveHour: .init(utilization: 60, resetsAt: reset),
+                                                sevenDay: .init(utilization: 30, resetsAt: reset)),
+                                    UsageDetail(name: "Claude/GPT", fiveHour: nil,
+                                                sevenDay: .init(utilization: 10, resetsAt: reset))])
+
+        let rows = MenuPresentation.submenuWindows(usage: usage)
+        XCTAssertEqual(rows.map(\.title), ["Gemini · 5-hour", "Gemini · weekly",
+                                           "Claude/GPT · 5-hour", "Claude/GPT · weekly"])
+        XCTAssertEqual(rows[1].window?.resetsAt, reset)
+        XCTAssertNil(rows[2].window)
+    }
+
+    func testClaudeSubmenuKeepsWindowsThenModelLimit() {
+        let usage = Usage(fiveHour: .init(utilization: 1, resetsAt: nil), sevenDay: nil,
+                          scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 57, resetsAt: nil))])
+        XCTAssertEqual(MenuPresentation.submenuWindows(usage: usage).map(\.title),
+                       ["5-hour window", "Weekly window", "Fable weekly limit"])
+        var hint = usage
+        hint.statusMessage = "Open Antigravity"
+        XCTAssertTrue(MenuPresentation.submenuWindows(usage: hint).isEmpty)
+    }
+
+    /// Устаревшие цифры Grok и Google в подменю подписаны возрастом, как у остальных.
+    func testStaleGrokAndGoogleRowsSayHowOldTheNumbersAre() {
+        let fetched = Date(timeIntervalSince1970: 1_800_000_000)
+        let usage = Usage(fiveHour: nil, sevenDay: nil)
+        for badge in [MenuPresentation.grokAuthFailureBadge, MenuPresentation.googleAuthFailureBadge] {
+            let lines = MenuPresentation.statusLines(for: .stale(usage, fetchedAt: fetched, badge: badge),
+                                                     now: fetched.addingTimeInterval(720))
+            XCTAssertEqual(lines.last, "Last updated 12 min ago", badge)
+        }
     }
 
     func testStaleAccessibilityTitleNamesFailureReasonAndFreshness() {
