@@ -15,6 +15,8 @@ final class BurnRateEstimator {
 
     func record(key: String, utilization: Double, at date: Date) {
         var history = samples[key] ?? []
+        // Тот же (или более старый) снимок пришёл повторно — нового замера нет.
+        if let last = history.last, date <= last.date { return }
         // Большой провал = окно перекатилось — старая история больше не релевантна.
         if let last = history.last, utilization < last.utilization - Self.resetDrop {
             history = []

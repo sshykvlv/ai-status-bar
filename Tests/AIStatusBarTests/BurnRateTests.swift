@@ -69,4 +69,17 @@ final class BurnRateEstimatorTests: XCTestCase {
         estimator.record(key: "a:5h", utilization: 100, at: base.addingTimeInterval(15 * 60))
         XCTAssertNil(estimator.projectedExhaustion(key: "a:5h", now: base.addingTimeInterval(15 * 60)))
     }
+
+    /// Сэмплы датируются временем данных: повтор того же снимка или более старый
+    /// кэш Google не новый замер и не должен ломать тренд из настоящих замеров.
+    func testReplayedOrOlderSnapshotIsIgnored() {
+        let estimator = BurnRateEstimator()
+        estimator.record(key: "g:5h", utilization: 20, at: base)
+        estimator.record(key: "g:5h", utilization: 50, at: base.addingTimeInterval(15 * 60))
+        estimator.record(key: "g:5h", utilization: 50, at: base.addingTimeInterval(15 * 60))
+        estimator.record(key: "g:5h", utilization: 30, at: base.addingTimeInterval(5 * 60))
+        let projected = estimator.projectedExhaustion(key: "g:5h", now: base.addingTimeInterval(20 * 60))
+        // 20→50% за 15 мин = 2%/мин, оставшиеся 50% — через 25 мин после 15-й минуты.
+        XCTAssertEqual(projected?.timeIntervalSince(base) ?? 0, 40 * 60, accuracy: 1)
+    }
 }
