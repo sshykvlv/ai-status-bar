@@ -183,6 +183,36 @@ final class MenuPresentationTests: XCTestCase {
                                                    state: exhausted) == (.max, true))
     }
 
+    /// Время сброса убираем, только если это спасает чип: не влезший чип модели
+    /// не должен заодно стирать уже показанное время исчерпанного 5H.
+    func testInPlaceLayoutKeepsResetTimesThatStillFit() {
+        let now = Date()
+        let fiveHour = UsageWindow(utilization: 100, resetsAt: now.addingTimeInterval(3_600))
+        let built = MenuRowFactory.rowWidth(for: .ok(Usage(fiveHour: fiveHour, sevenDay: nil), fetchedAt: now))
+        let withModel = AccountState.ok(Usage(fiveHour: fiveHour, sevenDay: nil,
+                                              scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 57, resetsAt: nil))]),
+                                        fetchedAt: now)
+
+        XCTAssertTrue(MenuRowFactory.inPlaceLayout(width: built, state: withModel) == (0, true))
+    }
+
+    /// У чипа модели при открытом меню появилась молния прогноза: чип остаётся,
+    /// а молния и время ждут следующего открытия.
+    func testModelChipThatGainsForecastWhileMenuIsOpenStaysVisible() {
+        let now = Date()
+        func state(_ forecast: Date?) -> AccountState {
+            .ok(Usage(fiveHour: nil, sevenDay: nil,
+                      scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 50, resetsAt: now.addingTimeInterval(86_400),
+                                                                         projectedExhaustion: forecast))]),
+                fetchedAt: now)
+        }
+        let built = MenuRowFactory.rowWidth(for: state(nil))
+        let grown = state(now.addingTimeInterval(3_600))
+
+        XCTAssertGreaterThan(MenuRowFactory.rowWidth(for: grown), built)
+        XCTAssertTrue(MenuRowFactory.inPlaceLayout(width: built, state: grown) == (1, false))
+    }
+
     /// Исчерпанные 5H и 7D дописывают время сброса — строка обязана стать шире
     /// ровно на эти добавки, иначе их место отнимается у имени аккаунта.
     func testExhaustedWindowsWidenTheRowInsteadOfSqueezingTheName() {

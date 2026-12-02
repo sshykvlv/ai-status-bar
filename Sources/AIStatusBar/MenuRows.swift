@@ -160,7 +160,8 @@ struct AccountRowView: View {
             // одним столбцом (третьим чипом он сдвигал их влево у своей строки).
             ForEach(Array((usage?.scoped ?? []).prefix(maxScopedChips)), id: \.label) { limit in
                 WindowChip(title: MenuPresentation.scopedTitle(limit), short: limit.label.uppercased(),
-                           window: limit.window, hovered: hovered, showsReset: showsResets)
+                           window: limit.window, hovered: hovered, showsReset: showsResets,
+                           showsForecast: showsResets)
             }
             WindowChip(title: "5-hour window", short: "5H", window: usage?.fiveHour, hovered: hovered,
                        showsReset: showsResets)
@@ -206,6 +207,9 @@ private struct WindowChip: View {
     let window: UsageWindow?
     var hovered: Bool = false
     var showsReset: Bool = true
+    /// Молнию прогноза у чипа модели при обновлении открытого меню тоже убираем,
+    /// если иначе чип не влезает: она появляется посреди сессии и шире на 13pt.
+    var showsForecast: Bool = true
 
     // Семантически правильный фон чипа — fill-роль, не label-роль: label-цвета
     // по HIG предназначены для текста. systemFill появился в macOS 14;
@@ -231,7 +235,7 @@ private struct WindowChip: View {
         return " · \(time)"
     }
 
-    private var forecast: Bool { Self.showsForecast(window) }
+    private var forecast: Bool { showsForecast && Self.showsForecast(window) }
 
     /// ≥70 / ≥90 — залитая плашка с белым текстом (фидбэк 16.11: цветная цифра
     /// на сером чипе читалась плохо, заливка видна издалека).
@@ -306,7 +310,8 @@ enum MenuRowFactory {
     /// исчерпанный «FABLE · 100% · Tu 09:00» заметно шире. Шрифты и отступы — те
     /// же, что в WindowChip.body; 6 — промежуток в ряду чипов, 2 — запас на
     /// расхождение метрик AppKit и SwiftUI.
-    static func chipWidth(short: String, window: UsageWindow?, showsReset: Bool = true) -> CGFloat {
+    static func chipWidth(short: String, window: UsageWindow?, showsReset: Bool = true,
+                          showsForecast: Bool = true) -> CGFloat {
         let text = NSMutableAttributedString(string: short + " · ",
                                              attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)])
         // Место под «100%» держим всегда: иначе чип, доросший с 99 до 100 при
@@ -319,14 +324,15 @@ enum MenuRowFactory {
                                            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)]))
         }
         var width = text.size().width.rounded(.up) + 14 + 6 + 2
-        if WindowChip.showsForecast(window) { width += 9 + 4 }   // молния + её отступ
+        if showsForecast && WindowChip.showsForecast(window) { width += 9 + 4 }   // молния + её отступ
         return width
     }
 
     /// Ширина, которую чип лимита модели добавляет строке. Шире становится только
     /// строка такого аккаунта; остальные NSMenu растянет под неё сам.
     static func scopedChipWidth(_ limit: ScopedLimit, showsReset: Bool = true) -> CGFloat {
-        chipWidth(short: limit.label.uppercased(), window: limit.window, showsReset: showsReset)
+        chipWidth(short: limit.label.uppercased(), window: limit.window, showsReset: showsReset,
+                  showsForecast: showsReset)
     }
 
     /// Сколько добавляет время сброса у исчерпанного окна 5H или 7D. Базовые 316pt
@@ -364,14 +370,16 @@ enum MenuRowFactory {
         case .ok(let current, _), .stale(let current, _, _): usage = current
         case .pending, .failed: return (0, true)
         }
-        var used = rowWidth
-        var count = 0
-        for limit in usage.scoped {
-            used += scopedChipWidth(limit, showsReset: false)
-            guard used <= width + 0.5 else { break }
-            count += 1
+        // Сначала больше чипов, при равном числе — со временем сброса: время
+        // убираем, только если без этого теряется чип или строка не влезает.
+        func fits(_ count: Int, _ resets: Bool) -> Bool {
+            rowWidth(for: state, maxScopedChips: count, showsResets: resets) <= width + 0.5
         }
-        return (count, false)
+        for count in stride(from: usage.scoped.count, through: 0, by: -1) {
+            if fits(count, true) { return (count, true) }
+            if fits(count, false) { return (count, false) }
+        }
+        return (0, false)
     }
     // Одна текстовая строка 12.5pt + по ~5pt воздуха сверху/снизу (V2-B,
     // выбор владельца 12.07 — ниже и плотнее двухстрочного варианта).
