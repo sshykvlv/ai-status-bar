@@ -101,6 +101,50 @@ final class MenuPresentationTests: XCTestCase {
                        "Work, Codex, 5-hour 12%, week 23%, last updated 12 min ago")
     }
 
+    func testAccessibilityTitleNamesModelScopedLimit() {
+        let fetched = Date(timeIntervalSince1970: 1_800_000_000)
+        let usage = Usage(fiveHour: nil, sevenDay: .init(utilization: 87, resetsAt: nil),
+                          scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 57, resetsAt: nil))])
+
+        XCTAssertEqual(MenuPresentation.accessibilityTitle(account: account, state: .ok(usage, fetchedAt: fetched),
+                                                            now: fetched.addingTimeInterval(720)),
+                       "Work, Codex, 5-hour no data, week 87%, Fable week 57%, last updated 12 min ago")
+    }
+
+    func testScopedLimitRowIsWiderOnlyForAccountsThatHaveOne() {
+        let plain = Usage(fiveHour: nil, sevenDay: nil)
+        let scoped = Usage(fiveHour: nil, sevenDay: nil,
+                           scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 57, resetsAt: nil))])
+
+        XCTAssertEqual(MenuRowFactory.rowWidth(for: .ok(plain, fetchedAt: .now)), MenuRowFactory.rowWidth)
+        XCTAssertEqual(MenuRowFactory.rowWidth(for: .pending), MenuRowFactory.rowWidth)
+        XCTAssertEqual(MenuRowFactory.rowWidth(for: .ok(scoped, fetchedAt: .now)),
+                       MenuRowFactory.rowWidth + MenuRowFactory.scopedChipWidth)
+        XCTAssertEqual(MenuRowFactory.rowWidth(for: .stale(scoped, fetchedAt: .now, badge: "offline")),
+                       MenuRowFactory.rowWidth + MenuRowFactory.scopedChipWidth)
+        XCTAssertEqual(MenuRowFactory.rowWidth(for: .failed(badge: "offline")), MenuRowFactory.rowWidth)
+    }
+
+    /// Открытое меню ширину не меняет: строка, построенная без чипа, не получает
+    /// содержимое шире себя, когда данные приходят уже при открытом меню.
+    func testRowRefreshedInPlaceNeverOutgrowsTheWidthItWasBuiltWith() {
+        let scoped = Usage(fiveHour: nil, sevenDay: nil,
+                           scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 57, resetsAt: nil))])
+        let builtPending = MenuRowFactory.rowWidth(for: .pending)
+        let builtScoped = MenuRowFactory.rowWidth(for: .ok(scoped, fetchedAt: .now))
+
+        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtPending), 0)
+        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtScoped), 1)
+        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtScoped - 1), 0)
+        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: 100), 0)
+        XCTAssertEqual(MenuRowFactory.rowWidth(
+            for: .ok(scoped, fetchedAt: .now),
+            maxScopedChips: MenuRowFactory.scopedChipsFitting(width: builtPending)), builtPending)
+        XCTAssertEqual(MenuRowFactory.rowWidth(
+            for: .ok(scoped, fetchedAt: .now),
+            maxScopedChips: MenuRowFactory.scopedChipsFitting(width: builtScoped)), builtScoped)
+    }
+
     func testStaleAccessibilityTitleNamesFailureReasonAndFreshness() {
         let fetched = Date(timeIntervalSince1970: 1_800_000_000)
         let usage = Usage(fiveHour: nil, sevenDay: nil)

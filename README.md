@@ -36,7 +36,7 @@ Open an account submenu to see reset times, forecasts, connection status, and wh
 
 **Set Renewal Date…** in an account submenu stores the subscription renewal date you enter (providers don't expose it); the submenu shows "Renews <date> · in N days", or warns once the date has passed.
 
-Each chip is labelled with its window — `5H · 42%`, `7D · 87%`. At 70% and above it turns into a soft orange plate, at 90% into a red one; text on both stays readable in light and dark mode.
+Each chip is labelled with its window — `5H · 42%`, `7D · 87%`. When Claude reports a separate weekly limit for one model, it gets a third chip named after the model — `FABLE · 57%` — so you can see it running out before the shared weekly window does. At 70% and above it turns into a soft orange plate, at 90% into a red one; text on both stays readable in light and dark mode.
 
 ### Mac stats
 

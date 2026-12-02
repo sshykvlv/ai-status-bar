@@ -26,6 +26,14 @@ final class RowRenderTests: XCTestCase {
             fiveHour: UsageWindow(utilization: 8, resetsAt: now.addingTimeInterval(4.6 * 3600)),
             sevenDay: UsageWindow(utilization: 74, resetsAt: now.addingTimeInterval(1.9 * 86400)))
 
+        func scoped(_ percent: Double) -> Usage {
+            Usage(fiveHour: UsageWindow(utilization: 12, resetsAt: now.addingTimeInterval(3 * 3600)),
+                  sevenDay: UsageWindow(utilization: 87, resetsAt: now.addingTimeInterval(4.7 * 86400)),
+                  scoped: [ScopedLimit(label: "Fable",
+                                       window: UsageWindow(utilization: percent,
+                                                           resetsAt: now.addingTimeInterval(4.7 * 86400)))])
+        }
+
         let rows: [(String, AccountRowView)] = [
             ("1-exhausted", AccountRowView(name: "Personal", state: .ok(exhausted, fetchedAt: now),
                                            kind: .claudeOAuth, email: "sasha@example.com", plan: "Max 20x")),
@@ -40,13 +48,19 @@ final class RowRenderTests: XCTestCase {
             // Дефолтное имя + известный email → в identity показывается email (V2-B).
             ("7-default-name-email", AccountRowView(name: "Claude", state: .ok(calm, fetchedAt: now),
                                                     kind: .claudeOAuth, email: "sasha.yakovlev@gmail.com", plan: "Max 20x")),
+            // Лимит модели третьим чипом: спокойный и исчерпанный (дописывает время сброса).
+            ("8-scoped", AccountRowView(name: "Personal", state: .ok(scoped(57), fetchedAt: now),
+                                        kind: .claudeOAuth, email: "user@example.com", plan: "Max 20x")),
+            ("9-scoped-exhausted", AccountRowView(name: "Claude", state: .ok(scoped(100), fetchedAt: now),
+                                                  kind: .claudeOAuth, email: "long.account.name@example.com", plan: "Max 20x")),
         ]
         // Рендер через NSHostingView + cacheDisplay, как в реальном меню:
         // ImageRenderer теряет текст с динамическими NSColor-label-цветами
         // (secondary/tertiary) — сегменты просто не рисуются.
         for (name, row) in rows {
             let host = NSHostingView(rootView: row)
-            host.frame = NSRect(x: 0, y: 0, width: MenuRowFactory.rowWidth, height: MenuRowFactory.rowHeight)
+            host.frame = NSRect(x: 0, y: 0, width: MenuRowFactory.rowWidth(for: row.state),
+                                height: MenuRowFactory.rowHeight)
             host.appearance = NSAppearance(named: .darkAqua)
             guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
                 XCTFail("render failed for \(name)"); continue

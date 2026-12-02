@@ -252,6 +252,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         addWindowDetails(sub, title: "5-hour window", window: usage.fiveHour)
         addWindowDetails(sub, title: "Weekly window", window: usage.sevenDay)
+        for limit in usage.scoped {
+            addWindowDetails(sub, title: MenuPresentation.scopedTitle(limit), window: limit.window)
+        }
     }
 
     private func addStatusLines(_ sub: NSMenu, state: AccountState) {
@@ -324,7 +327,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 account: account, state: poller.state(for: id))
             host.rootView = AccountRowView(name: account.name, state: poller.state(for: id),
                                            kind: account.kind, email: account.email, plan: account.plan,
-                                           accessibilityTitle: accessibilityTitle)
+                                           accessibilityTitle: accessibilityTitle,
+                                           // Ширину открытого меню не трогаем: чип, которому
+                                           // не хватило места, появится после пересборки
+                                           // в menuDidClose.
+                                           maxScopedChips: MenuRowFactory.scopedChipsFitting(
+                                               width: host.frame.width))
             item.title = accessibilityTitle
         }
     }

@@ -7,6 +7,30 @@ final class PollerTests: XCTestCase {
         XCTAssertEqual(Poller.interval, 60)
     }
 
+    /// Прогноз расхода пересобирает Usage — ни одно поле по дороге теряться не должно.
+    @MainActor
+    func testPollKeepsEveryUsageFieldThroughBurnRateForecast() async {
+        let store = AccountStore(defaults: UserDefaults(suiteName: "aistatusbar.test.\(UUID().uuidString)")!,
+                                 hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })
+        let id = UUID()
+        store.add(Account(id: id, name: "Test", kind: .claudeMain, email: nil,
+                          claudeConfigDir: "/unused-because-fetch-is-injected"))
+        let fetched = Usage(fiveHour: .init(utilization: 10, resetsAt: nil),
+                            sevenDay: .init(utilization: 20, resetsAt: nil),
+                            details: [UsageDetail(name: "Group", fiveHour: nil,
+                                                  sevenDay: .init(utilization: 5, resetsAt: nil))],
+                            statusMessage: "status", sourceDescription: "source",
+                            scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 57, resetsAt: nil))])
+        let poller = Poller(store: store, fetchUsage: { _ in fetched })
+
+        await poller.pollAll(force: true)
+
+        guard case .ok(let usage, _) = poller.state(for: id) else {
+            return XCTFail("expected .ok, got \(poller.state(for: id))")
+        }
+        XCTAssertEqual(usage, fetched)
+    }
+
     func testWorstUtilizationTakesMax() {
         let u = Usage(fiveHour: .init(utilization: 30, resetsAt: nil),
                       sevenDay: .init(utilization: 80, resetsAt: nil))
