@@ -101,6 +101,27 @@ final class MenuPresentationTests: XCTestCase {
                        "Work, Codex, 5-hour 12%, week 23%, last updated 12 min ago")
     }
 
+    func testAccessibilityTitleNamesModelScopedLimit() {
+        let fetched = Date(timeIntervalSince1970: 1_800_000_000)
+        let usage = Usage(fiveHour: nil, sevenDay: .init(utilization: 87, resetsAt: nil),
+                          scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 57, resetsAt: nil))])
+
+        XCTAssertEqual(MenuPresentation.accessibilityTitle(account: account, state: .ok(usage, fetchedAt: fetched),
+                                                            now: fetched.addingTimeInterval(720)),
+                       "Work, Codex, 5-hour no data, week 87%, Fable week 57%, last updated 12 min ago")
+    }
+
+    func testScopedLimitRowIsWiderOnlyForAccountsThatHaveOne() {
+        let plain = Usage(fiveHour: nil, sevenDay: nil)
+        let scoped = Usage(fiveHour: nil, sevenDay: nil,
+                           scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 57, resetsAt: nil))])
+
+        XCTAssertEqual(MenuRowFactory.rowWidth(for: .ok(plain, fetchedAt: .now)), MenuRowFactory.rowWidth)
+        XCTAssertEqual(MenuRowFactory.rowWidth(for: .pending), MenuRowFactory.rowWidth)
+        XCTAssertEqual(MenuRowFactory.rowWidth(for: .ok(scoped, fetchedAt: .now)),
+                       MenuRowFactory.rowWidth + MenuRowFactory.scopedChipWidth)
+    }
+
     func testStaleAccessibilityTitleNamesFailureReasonAndFreshness() {
         let fetched = Date(timeIntervalSince1970: 1_800_000_000)
         let usage = Usage(fiveHour: nil, sevenDay: nil)

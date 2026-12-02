@@ -241,10 +241,15 @@ final class Poller {
             return UsageWindow(utilization: window.utilization, resetsAt: window.resetsAt,
                                 projectedExhaustion: projected)
         }
+        let scoped = usage.scoped.map { limit in
+            ScopedLimit(label: limit.label,
+                        window: forecast(limit.window, keySuffix: "scoped:\(limit.label)") ?? limit.window)
+        }
         return Usage(fiveHour: forecast(usage.fiveHour, keySuffix: "5h"),
                      sevenDay: forecast(usage.sevenDay, keySuffix: "7d"),
                      details: usage.details, statusMessage: usage.statusMessage,
-                     sourceDescription: usage.sourceDescription)
+                     sourceDescription: usage.sourceDescription,
+                     scoped: scoped)
     }
 
     /// Fetches an account's identity (email + plan) once per app launch and caches

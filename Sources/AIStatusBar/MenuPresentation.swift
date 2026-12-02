@@ -28,6 +28,11 @@ enum MenuPresentation {
         return "\(title) · \(Int(window.utilization))% used"
     }
 
+    /// Полное название лимита модели для сабменю и тултипа: «Fable weekly limit».
+    static func scopedTitle(_ limit: ScopedLimit) -> String {
+        "\(limit.label) weekly limit"
+    }
+
     static func statusLines(for state: AccountState, now: Date = .now) -> [String] {
         switch state {
         case .pending:
@@ -109,11 +114,13 @@ enum MenuPresentation {
             else {
                 parts.append("5-hour \(windowPercent(usage.fiveHour))")
                 parts.append("week \(windowPercent(usage.sevenDay))")
+                parts += scopedParts(usage)
             }
             parts.append(freshness(fetchedAt: fetchedAt, now: now).lowercased())
         case .stale(let usage, let fetchedAt, let badge):
             parts.append("5-hour \(windowPercent(usage.fiveHour))")
             parts.append("week \(windowPercent(usage.sevenDay))")
+            parts += scopedParts(usage)
             parts.append(accessibilityStatus(for: badge))
             parts.append(freshness(fetchedAt: fetchedAt, now: now).lowercased())
         case .pending:
@@ -123,6 +130,10 @@ enum MenuPresentation {
             parts.append(accessibilityStatus(for: badge))
         }
         return parts.joined(separator: ", ")
+    }
+
+    private static func scopedParts(_ usage: Usage) -> [String] {
+        usage.scoped.map { "\($0.label) week \(windowPercent($0.window))" }
     }
 
     private static func windowPercent(_ window: UsageWindow?) -> String {

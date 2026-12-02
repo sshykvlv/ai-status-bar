@@ -52,7 +52,10 @@ enum MockData {
         case accounts[0].id:   // токены кончились: 5h на нуле, скоро сброс
             return .ok(Usage(
                 fiveHour: UsageWindow(utilization: 100, resetsAt: now.addingTimeInterval(82 * 60)),
-                sevenDay: UsageWindow(utilization: 87, resetsAt: now.addingTimeInterval(2.6 * 86400))
+                sevenDay: UsageWindow(utilization: 87, resetsAt: now.addingTimeInterval(2.6 * 86400)),
+                scoped: [ScopedLimit(label: "Fable",
+                                     window: UsageWindow(utilization: 57,
+                                                         resetsAt: now.addingTimeInterval(2.6 * 86400)))]
             ), fetchedAt: now)
         case accounts[1].id:   // рабочая середина + прогноз выгорания (демо burn-rate)
             return .ok(Usage(

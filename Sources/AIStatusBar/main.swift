@@ -252,6 +252,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         addWindowDetails(sub, title: "5-hour window", window: usage.fiveHour)
         addWindowDetails(sub, title: "Weekly window", window: usage.sevenDay)
+        for limit in usage.scoped {
+            addWindowDetails(sub, title: MenuPresentation.scopedTitle(limit), window: limit.window)
+        }
     }
 
     private func addStatusLines(_ sub: NSMenu, state: AccountState) {

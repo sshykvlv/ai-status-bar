@@ -15,6 +15,13 @@ struct UsageDetail: Equatable {
     let sevenDay: UsageWindow?
 }
 
+/// Отдельный недельный лимит одной модели (у Claude — например, Fable): тратится
+/// параллельно с общим недельным окном и может кончиться раньше него.
+struct ScopedLimit: Equatable {
+    let label: String            // имя модели, как его отдал провайдер: «Fable»
+    let window: UsageWindow
+}
+
 struct Usage: Equatable {
     let fiveHour: UsageWindow?
     let sevenDay: UsageWindow?
@@ -27,6 +34,10 @@ struct Usage: Equatable {
     var statusMessage: String? = nil
     /// Optional local source shown alongside freshness in the submenu.
     var sourceDescription: String? = nil
+    /// Лимиты по моделям. Пусто, когда провайдер их не отдаёт (Codex, старые ответы
+    /// Claude) — тогда чип не рисуем, а не выдумываем 0%. В worstUtilization не
+    /// входит: исчерпанный лимит одной модели не значит, что аккаунт упёрся.
+    var scoped: [ScopedLimit] = []
     var worstUtilization: Double {
         max(fiveHour?.utilization ?? 0, sevenDay?.utilization ?? 0)
     }
