@@ -63,13 +63,18 @@ actor GoogleProvider {
             }
         }
 
+        // «Не запущен» и отменённый опрос не кэшируем: иначе открытый следом Antigravity
+        // ещё пять минут показывал бы «Open Antigravity», а отмена — блокировала бы опрос.
         do {
             let snapshot = try await fetchFresh(at: attemptedAt)
-            cached = (attemptedAt, .success(snapshot))
+            cached = snapshot.result == .notRunning ? nil : (attemptedAt, .success(snapshot))
             return snapshot
         } catch let error as FetchError {
-            cached = (attemptedAt, .failure(error))
+            cached = error == .cancelled ? nil : (attemptedAt, .failure(error))
             throw error
+        } catch is CancellationError {
+            cached = nil
+            throw FetchError.cancelled
         } catch {
             let mapped = FetchError.fromNetwork(error)
             cached = (attemptedAt, .failure(mapped))
@@ -266,7 +271,9 @@ struct LocalAntigravityEnvironment: GoogleQuotaEnvironment {
     private let http = LocalAntigravityHTTP()
 
     func languageServers() async throws -> [GoogleLanguageServer] {
-        GoogleProcessDetector.parsePS(try await run("/bin/ps", ["-ax", "-o", "pid=,command="]))
+        // Только свои процессы (-x без -a): чужой language server нам не нужен. -ww — без обрезки
+        // командной строки, где лежат --csrf_token и порт.
+        GoogleProcessDetector.parsePS(try await run("/bin/ps", ["-xww", "-o", "pid=,command="]))
     }
 
     func listeningPorts(for pid: Int32) async throws -> [Int] {
@@ -288,12 +295,25 @@ struct LocalAntigravityEnvironment: GoogleQuotaEnvironment {
 /// Запуск системной утилиты с потолком по времени. Без потолка зависший `ps` или `lsof`
 /// навсегда держит опрос Google. stderr уходит в /dev/null: непрочитанный pipe у болтливой
 /// утилиты заполняется и блокирует её.
+///
+/// По таймауту ответ отдаётся сразу, не дожидаясь утилиты: если она (или её дочерний процесс,
+/// держащий pipe) не умрёт и от SIGKILL, опрос всё равно не зависнет. Ответ выдаётся ровно
+/// один раз — его охраняет `resumed`.
 enum LocalCommand {
     static let defaultTimeout: TimeInterval = 5
+    static let killGrace: TimeInterval = 1
 
     static func run(_ executable: String, _ arguments: [String],
                     timeout: TimeInterval = defaultTimeout) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
+            let resumed = OSAllocatedUnfairLock(initialState: false)
+            let finish: @Sendable (Result<String, Error>) -> Void = { result in
+                let first = resumed.withLock { done -> Bool in
+                    defer { done = true }
+                    return !done
+                }
+                if first { continuation.resume(with: result) }
+            }
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()
                 let output = Pipe()
@@ -305,25 +325,24 @@ enum LocalCommand {
                 do {
                     try process.run()
                 } catch {
-                    continuation.resume(throwing: error)
+                    finish(.failure(error))
                     return
                 }
-                let timedOut = OSAllocatedUnfairLock(initialState: false)
+                let pid = process.processIdentifier
+                let name = URL(fileURLWithPath: executable).lastPathComponent
                 let watchdog = DispatchWorkItem {
                     guard process.isRunning else { return }
-                    timedOut.withLock { $0 = true }
+                    finish(.failure(FetchError.network("\(name) timed out")))
                     process.terminate()
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + killGrace) {
+                        if process.isRunning { kill(pid, SIGKILL) }
+                    }
                 }
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: watchdog)
                 let data = output.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
                 watchdog.cancel()
-                if timedOut.withLock({ $0 }) {
-                    let name = URL(fileURLWithPath: executable).lastPathComponent
-                    continuation.resume(throwing: FetchError.network("\(name) timed out"))
-                } else {
-                    continuation.resume(returning: String(decoding: data, as: UTF8.self))
-                }
+                finish(.success(String(decoding: data, as: UTF8.self)))
             }
         }
     }
@@ -360,7 +379,16 @@ private final class LocalAntigravityHTTP: @unchecked Sendable {
     }
 }
 
-private final class LocalhostTrustDelegate: NSObject, URLSessionDelegate {
+private final class LocalhostTrustDelegate: NSObject, URLSessionTaskDelegate {
+    // Редиректы запрещены: заголовок с CSRF-токеном не должен уйти никуда, кроме 127.0.0.1.
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,

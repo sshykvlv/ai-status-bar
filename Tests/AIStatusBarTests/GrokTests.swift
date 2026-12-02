@@ -70,6 +70,24 @@ final class GrokAuthTests: XCTestCase {
         XCTAssertNotNil(auth.expiresAt)
     }
 
+    func testLookalikeIssuerIsIgnoredAndAmbiguousEntriesAreRejected() throws {
+        let lookalike = try temporaryAuth(#"""
+        {
+          "a":{"oidc_issuer":"https://auth.x.ai.evil.example/","key":"stolen","user_id":"u-evil"},
+          "b":{"key":"other","user_id":"u-other"}
+        }
+        """#)
+        XCTAssertNil(GrokAuth.load(from: lookalike))
+
+        let single = try temporaryAuth(#"{"only":{"key":"secret","user_id":"user-1","email":""}}"#)
+        let auth = try XCTUnwrap(GrokAuth.load(from: single))
+        XCTAssertEqual(auth.accessToken, "secret")
+        XCTAssertNil(auth.email)
+
+        let emptyKey = try temporaryAuth(#"{"x":{"oidc_issuer":"https://auth.x.ai","key":"","user_id":"user-1"}}"#)
+        XCTAssertNil(GrokAuth.load(from: emptyKey))
+    }
+
     func testMissingKeyReturnsNil() throws {
         let url = try temporaryAuth(#"{"entry":{"oidc_issuer":"https://auth.x.ai","user_id":"user-1"}}"#)
         XCTAssertNil(GrokAuth.load(from: url))

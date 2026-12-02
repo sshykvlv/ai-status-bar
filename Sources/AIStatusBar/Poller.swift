@@ -301,7 +301,10 @@ final class Poller {
     }
 
     private func demote(_ id: UUID, badge: String) {
-        if case let .ok(usage, at) = states[id] { states[id] = .stale(usage, fetchedAt: at, badge: badge) }
+        // Строка-подсказка («Open Antigravity…») — не данные: устаревшей её не показываем.
+        if case let .ok(usage, _) = states[id], usage.statusMessage != nil { states[id] = .failed(badge: badge) }
+        else if case let .stale(usage, _, _) = states[id], usage.statusMessage != nil { states[id] = .failed(badge: badge) }
+        else if case let .ok(usage, at) = states[id] { states[id] = .stale(usage, fetchedAt: at, badge: badge) }
         else if case let .stale(usage, at, _) = states[id] { states[id] = .stale(usage, fetchedAt: at, badge: badge) }
         else { states[id] = .failed(badge: badge) }
     }

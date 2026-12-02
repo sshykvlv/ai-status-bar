@@ -159,9 +159,11 @@ enum GoogleUsageParser {
 
     private static func resetDate(in dictionary: [String: Any]) -> Date? {
         for (key, value) in dictionary where normalize(key) == "resettime" {
-            if let number = numeric(value) { return Date(timeIntervalSince1970: number) }
+            // numeric() уже разобрал строку-число; нулевая эпоха — «сброса нет», а не 1970 год.
+            if let number = numeric(value) {
+                return number > 86_400 ? Date(timeIntervalSince1970: number) : nil
+            }
             if let string = value as? String {
-                if let epoch = Double(string) { return Date(timeIntervalSince1970: epoch) }
                 let fractional = ISO8601DateFormatter()
                 fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
                 return fractional.date(from: string) ?? ISO8601DateFormatter().date(from: string)

@@ -210,6 +210,31 @@ final class PollerTests: XCTestCase {
     }
 
     @MainActor
+    func testHintRowIsNotKeptAsStaleAfterAFailure() async {
+        let store = makeStore()
+        let id = UUID()
+        store.add(Account(id: id, name: "Hint", kind: .claudeMain, email: nil))
+        var calls = 0
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let poller = Poller(store: store, now: { clock }, fetchUsage: { _ in
+            calls += 1
+            if calls == 1 {
+                return Usage(fiveHour: nil, sevenDay: nil, statusMessage: "Open Antigravity to see quota")
+            }
+            throw FetchError.network("offline")
+        })
+
+        await poller.pollAll(force: true)
+        guard case .ok = poller.state(for: id) else { return XCTFail("expected the hint row first") }
+        clock = clock.addingTimeInterval(60)
+        await poller.pollAll(force: true)
+        XCTAssertEqual(calls, 2)
+        guard case .failed = poller.state(for: id) else {
+            return XCTFail("a hint message must not be shown as stale usage")
+        }
+    }
+
+    @MainActor
     private func makeStore() -> AccountStore {
         AccountStore(defaults: UserDefaults(suiteName: "aistatusbar.test.\(UUID().uuidString)")!,
                      hasClaudeMain: { false }, hasCodex: { false }, hasGrok: { false }, hasGoogle: { false })

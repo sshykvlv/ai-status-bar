@@ -31,6 +31,14 @@ final class GoogleUsageParserTests: XCTestCase {
         XCTAssertEqual(usage.details?.map(\.name), ["Gemini"])
     }
 
+    func testEpochZeroAndNonNumericResetMeanNoReset() throws {
+        let data = Data(#"{"groups":[{"name":"Gemini Models","fiveHour":{"remainingFraction":0.5,"resetTime":0},"weekly":{"remainingFraction":0.5,"resetTime":"nan"}}]}"#.utf8)
+        let usage = try GoogleUsageParser.parseSummary(data)
+        XCTAssertNil(usage.fiveHour?.resetsAt)
+        XCTAssertNil(usage.sevenDay?.resetsAt)
+        XCTAssertEqual(usage.fiveHour?.utilization, 50)
+    }
+
     func testMissingAndOutOfRangeFractionsStayUnknown() throws {
         let missing = try GoogleUsageParser.parseSummary(Data(#"{"groups":[{"name":"Gemini Models","fiveHour":{"resetTime":1796126400}}]}"#.utf8))
         let invalid = try GoogleUsageParser.parseSummary(Data(#"{"groups":[{"name":"Gemini Models","fiveHour":{"remainingFraction":1.2},"weekly":{"remainingFraction":-0.1}}]}"#.utf8))
