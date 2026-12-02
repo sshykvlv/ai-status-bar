@@ -8,6 +8,10 @@ struct AccountRowView: View {
     var email: String? = nil
     var plan: String? = nil
     var accessibilityTitle: String? = nil
+    /// Сколько чипов лимита модели помещается в уже показанную строку. Открытое
+    /// меню ширину не меняет: лишние чипы ждут пересборки после закрытия, иначе
+    /// содержимое вылезло бы за края строки.
+    var maxScopedChips: Int = .max
 
     @State private var hovered = false
 
@@ -111,7 +115,7 @@ struct AccountRowView: View {
         // rowWidth (316pt) задаёт компактную исходную ширину меню. После того как AppKit
         // добавляет системные поля и колонку сабменю, строка растягивается на всю
         // получившуюся ширину — подсветка и стрелка доходят до правого края.
-        .frame(minWidth: MenuRowFactory.rowWidth(for: state), maxWidth: .infinity,
+        .frame(minWidth: MenuRowFactory.rowWidth(for: state, maxScopedChips: maxScopedChips), maxWidth: .infinity,
                minHeight: MenuRowFactory.rowHeight, maxHeight: MenuRowFactory.rowHeight,
                alignment: .leading)
         // Нативная подсветка выделения: кастомные view-строки NSMenu сам не
@@ -143,7 +147,7 @@ struct AccountRowView: View {
             WindowChip(title: "Weekly window", short: "7D", window: usage?.sevenDay, hovered: hovered)
             // Лимит модели — третьим чипом и только у аккаунта, которому провайдер
             // его отдал: «FABLE · 57%». Метка — имя модели капсом, как «5H»/«7D».
-            ForEach(usage?.scoped ?? [], id: \.label) { limit in
+            ForEach(Array((usage?.scoped ?? []).prefix(maxScopedChips)), id: \.label) { limit in
                 WindowChip(title: MenuPresentation.scopedTitle(limit), short: limit.label.uppercased(),
                            window: limit.window, hovered: hovered)
             }
@@ -279,13 +283,19 @@ enum MenuRowFactory {
     /// Каждый чип лимита модели («FABLE · 57%») добавляет ~80pt. Шире становится
     /// только строка такого аккаунта; остальные NSMenu растянет под неё сам.
     static let scopedChipWidth: CGFloat = 80
-    static func rowWidth(for state: AccountState) -> CGFloat {
+    static func rowWidth(for state: AccountState, maxScopedChips: Int = .max) -> CGFloat {
         switch state {
         case .ok(let usage, _), .stale(let usage, _, _):
-            return rowWidth + CGFloat(usage.scoped.count) * scopedChipWidth
+            return rowWidth + CGFloat(min(usage.scoped.count, max(0, maxScopedChips))) * scopedChipWidth
         case .pending, .failed:
             return rowWidth
         }
+    }
+    /// Сколько чипов лимита модели влезает в строку шириной `width`. Нужен при
+    /// обновлении открытого меню: строка, построенная без чипа (.pending на
+    /// старте), не должна получить содержимое шире себя.
+    static func scopedChipsFitting(width: CGFloat) -> Int {
+        max(0, Int(((width - rowWidth) / scopedChipWidth + 0.01).rounded(.down)))
     }
     // Одна текстовая строка 12.5pt + по ~5pt воздуха сверху/снизу (V2-B,
     // выбор владельца 12.07 — ниже и плотнее двухстрочного варианта).

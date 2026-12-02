@@ -22,14 +22,18 @@ enum ClaudeUsageParser {
     /// `{"kind": "weekly_scoped", "percent": 57, "resets_at": "…",
     ///   "scope": {"model": {"display_name": "Fable"}}}`.
     /// Запись без имени модели или без процента пропускаем — показать её нечем.
+    /// Имя модели — и подпись чипа, и его id в строке, и ключ прогноза расхода,
+    /// поэтому повтор имени отбрасываем: остаётся первая запись.
     private static func scopedLimits(_ any: Any?) -> [ScopedLimit] {
         guard let limits = any as? [[String: Any]] else { return [] }
+        var seen = Set<String>()
         return limits.compactMap { limit in
             guard limit["kind"] as? String == "weekly_scoped",
                   let scope = limit["scope"] as? [String: Any],
                   let model = scope["model"] as? [String: Any],
                   let name = model["display_name"] as? String, !name.isEmpty,
-                  let percent = (limit["percent"] as? NSNumber)?.doubleValue else { return nil }
+                  let percent = (limit["percent"] as? NSNumber)?.doubleValue,
+                  seen.insert(name).inserted else { return nil }
             return ScopedLimit(label: name,
                                window: UsageWindow(utilization: percent,
                                                    resetsAt: date(limit["resets_at"])))

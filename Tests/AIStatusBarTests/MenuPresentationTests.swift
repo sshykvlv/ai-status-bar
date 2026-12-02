@@ -120,6 +120,29 @@ final class MenuPresentationTests: XCTestCase {
         XCTAssertEqual(MenuRowFactory.rowWidth(for: .pending), MenuRowFactory.rowWidth)
         XCTAssertEqual(MenuRowFactory.rowWidth(for: .ok(scoped, fetchedAt: .now)),
                        MenuRowFactory.rowWidth + MenuRowFactory.scopedChipWidth)
+        XCTAssertEqual(MenuRowFactory.rowWidth(for: .stale(scoped, fetchedAt: .now, badge: "offline")),
+                       MenuRowFactory.rowWidth + MenuRowFactory.scopedChipWidth)
+        XCTAssertEqual(MenuRowFactory.rowWidth(for: .failed(badge: "offline")), MenuRowFactory.rowWidth)
+    }
+
+    /// Открытое меню ширину не меняет: строка, построенная без чипа, не получает
+    /// содержимое шире себя, когда данные приходят уже при открытом меню.
+    func testRowRefreshedInPlaceNeverOutgrowsTheWidthItWasBuiltWith() {
+        let scoped = Usage(fiveHour: nil, sevenDay: nil,
+                           scoped: [ScopedLimit(label: "Fable", window: .init(utilization: 57, resetsAt: nil))])
+        let builtPending = MenuRowFactory.rowWidth(for: .pending)
+        let builtScoped = MenuRowFactory.rowWidth(for: .ok(scoped, fetchedAt: .now))
+
+        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtPending), 0)
+        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtScoped), 1)
+        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: builtScoped - 1), 0)
+        XCTAssertEqual(MenuRowFactory.scopedChipsFitting(width: 100), 0)
+        XCTAssertEqual(MenuRowFactory.rowWidth(
+            for: .ok(scoped, fetchedAt: .now),
+            maxScopedChips: MenuRowFactory.scopedChipsFitting(width: builtPending)), builtPending)
+        XCTAssertEqual(MenuRowFactory.rowWidth(
+            for: .ok(scoped, fetchedAt: .now),
+            maxScopedChips: MenuRowFactory.scopedChipsFitting(width: builtScoped)), builtScoped)
     }
 
     func testStaleAccessibilityTitleNamesFailureReasonAndFreshness() {

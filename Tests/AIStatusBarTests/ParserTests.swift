@@ -66,6 +66,21 @@ final class ParserTests: XCTestCase {
         XCTAssertEqual(try ClaudeUsageParser.parse(Data(json.utf8)).scoped, [])
     }
 
+    /// Имя модели служит id чипа и ключом прогноза — двух одинаковых быть не должно.
+    func testClaudeKeepsFirstOfScopedLimitsSharingAModelName() throws {
+        let json = """
+        {"limits": [
+           {"kind": "weekly_scoped", "percent": 57, "scope": {"model": {"display_name": "Fable"}, "surface": null}},
+           {"kind": "weekly_scoped", "percent": 12, "scope": {"model": {"display_name": "Fable"}, "surface": "x"}},
+           {"kind": "weekly_scoped", "percent": 30, "scope": {"model": {"display_name": "Opus"}}}
+         ]}
+        """
+        let scoped = try ClaudeUsageParser.parse(Data(json.utf8)).scoped
+
+        XCTAssertEqual(scoped.map(\.label), ["Fable", "Opus"])
+        XCTAssertEqual(scoped.first?.window.utilization, 57)
+    }
+
     func testCodexParsesLiveFixture() throws {
         let usage = try CodexUsageParser.parse(try fixture("codex-usage"))
         let fh = try XCTUnwrap(usage.fiveHour)
